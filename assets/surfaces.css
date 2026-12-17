@@ -1,0 +1,14 @@
+/* Swappable textures, made from the scans in art-source: turned to landscape, with the uneven scanner lighting evened out.
+   paper.webp is the page. table.webp is a gray grain multiplied over the table color, so one image works for every hue.
+   The solid colors show if an image is missing. */
+body {
+  background: #f7f4eb url("paper.webp") center/cover;
+}
+.court {
+  background: url("table.webp") var(--grain, 0 0)/170%, oklch(56% .105 var(--hue, 165));
+  background-blend-mode: multiply;
+}
+/* each table shows a different corner of the sheet */
+.tbl:nth-child(4n+2) { --grain: 100% 0; }
+.tbl:nth-child(4n+3) { --grain: 0 100%; }
+.tbl:nth-child(4n) { --grain: 100% 100%; }

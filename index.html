@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ping pong bracket</title>
+<meta name="description" content="A single-elimination table tennis tournament runner for a classroom. Paste a list of player names, set how many tables you have, and start. One dashboard screen shows each table as a green court with its two players, the queue of pairs up next, and the full bracket with connecting lines; you click the winner to advance the bracket. Has undo, full screen and a settings drawer for the title and a message. Also called a ping pong bracket generator or tournament manager.">
+<style>
+:root{
+  /* layout: the 1920 x 1080 mockup, scaled by the root font size (1rem = 10 mockup px).
+     Header and stripes on top, then live play (about 43%) beside the bracket (about 57%). */
+  --paper:#f7f4eb; --card:#fffdf8; --ink:#123f32; --adv:#126348; --court:#197858;
+  --orange:#ed552d; --live:#be391b; --gold:#f6c74a; --muted:#63756d; --line:#ced5c9; --slot:#ebeee5;
+  --font:"Avenir Next","Avenir","Nunito Sans","Century Gothic",system-ui,sans-serif;
+  color-scheme:light;
+}
+html{font-size:min(100vw/192,100vh/108);height:100%}
+*{box-sizing:border-box}
+body{margin:0;height:100%;display:flex;flex-direction:column;background-color:var(--paper);color:var(--ink);font:500 2rem/1.35 var(--font)}
+[hidden]{display:none!important}
+h1,h2,h3,p{margin:0}
+h2{font:900 4rem/1.2 var(--font);letter-spacing:-.02em}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:.4rem solid var(--orange);outline-offset:.3rem}
+.muted{color:var(--muted)}
+.nm{display:block;max-width:100%;white-space:nowrap;overflow:hidden}
+
+.btn{display:inline-flex;align-items:center;gap:1rem;background:var(--card);border:.15rem solid var(--line);border-radius:1rem;padding:1.1rem 2rem;font-weight:700;font-size:1.8rem;white-space:nowrap;box-shadow:0 .2rem .3rem rgb(18 63 50/12%)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.go{background:var(--adv);border-color:var(--adv);color:var(--card);padding:1.5rem 4rem;font-size:2.1rem}
+.plain{background:none;border:0;border-radius:1rem;font-weight:700;font-size:2.1rem;padding:1.2rem 1.6rem}
+svg{width:2.4rem;height:2.4rem;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+header{flex:none;display:flex;align-items:center;gap:2.2rem;height:10rem;padding:0 3.8rem}
+header img{width:6.8rem;height:6.8rem;flex:none}
+h1{min-width:0;font:italic 900 4.6rem/1.2 var(--font);letter-spacing:-.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:.4rem}
+.prog{flex:none;margin:0 auto;text-align:center;font-weight:700}
+.bar{width:27.4rem;height:.9rem;margin-top:.9rem;border-radius:1rem;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:1rem;background:var(--adv)}
+.tools{flex:none;display:flex;gap:1.2rem}
+.prog[hidden]+.tools{margin-left:auto}
+:fullscreen .tools{display:none} /* a clean screen for the room; Esc brings the buttons back */
+.stripes{flex:none;height:1.3rem;background:linear-gradient(var(--ink) 0 31%,var(--gold) 31% 62%,var(--orange) 62%)}
+
+main{flex:1;min-height:0;display:flex;flex-direction:column;padding:2.4rem 3.8rem 3.1rem}
+#play{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,42.4fr) minmax(0,57.6fr);gap:7.2rem}
+.side,.tree,#live{display:flex;flex-direction:column;min-width:0;min-height:0}
+#live{flex:1}
+.tree{position:relative}
+.tree::before{content:"";position:absolute;left:-3.6rem;top:0;bottom:0;border-left:.2rem solid var(--line)}
+.headrow{display:flex;align-items:center;justify-content:space-between;gap:2rem;margin-bottom:1.7rem}
+
+/* tables */
+#courts{flex:1;min-height:0;margin-top:2rem;padding-bottom:.9rem;display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:2.3rem 1.6rem}
+.tbl{background:var(--floor,var(--ink));min-height:0;display:flex;flex-direction:column;overflow:hidden;border-radius:1.6rem;box-shadow:0 .5rem var(--ink),0 .8rem .6rem rgb(18 63 50/28%)}
+.tbl-head{flex:none;height:5.2rem;padding:0 1.8rem;display:flex;align-items:center;justify-content:space-between;background:var(--ink);color:var(--card);font-weight:700;font-size:1.8rem}
+.tbl-head b{font-weight:900;font-size:2.6rem;letter-spacing:.02em;text-transform:uppercase}
+.court{position:relative;flex:1;min-height:0;margin:1.5rem 2.2rem 1.7rem;display:grid;grid-template-columns:1fr 1fr;background-color:var(--court);color:var(--card);box-shadow:0 .6rem 1rem rgb(0 0 0/45%)} /* the table top, seen from above on a dark floor */
+.court::before{content:"";position:absolute;inset:0;pointer-events:none;border:.3rem solid #f4f7ee; /* white edge lines, flush with the table edge */
+  background:linear-gradient(100deg,rgb(255 255 255/10%),transparent 50%), /* soft light across the surface */
+    linear-gradient(90deg,#f4f7ee 0 6%,transparent 6% 44%,#f4f7ee 44% 56%,transparent 56% 94%,#f4f7ee 94%) center/100% .2rem no-repeat} /* center line, left open where the names sit */
+.court::after{content:"";position:absolute;top:-1.1rem;bottom:-1.1rem;left:50%;width:1.7rem;transform:translateX(-50%);pointer-events:none; /* net with a post past each edge; it never takes a tap */
+  background:linear-gradient(#0b1512,#0b1512) top/100% 1.4rem no-repeat,linear-gradient(#0b1512,#0b1512) bottom/100% 1.4rem no-repeat,
+    linear-gradient(#fffdf4,#fffdf4) center/.25rem calc(100% - 2rem) no-repeat,
+    repeating-linear-gradient(#0b1512 0 .12rem,rgb(11 21 18/30%) .12rem .45rem) center/.9rem calc(100% - 2rem) no-repeat;
+  filter:drop-shadow(.4rem .1rem .3rem rgb(0 0 0/40%))}
+.court button{min-width:0;display:flex;align-items:center;justify-content:center;padding:0 2.4rem;background:none;border:0;font:700 calc(7.6rem/var(--cols,2))/1.4 var(--font)}
+.court .nm{white-space:normal;text-align:center} /* wraps between words only; fit() handles a word that is too long */
+.court button:hover{background:rgb(255 253 248/15%)}
+.court button:focus-visible{outline:.5rem solid var(--gold);outline-offset:-1.3rem}
+.court.open{grid-template-columns:1fr;place-items:center;font-weight:700;font-size:2.2rem;filter:saturate(.55) brightness(.8)}
+.court.open span{position:relative;z-index:1;padding:.3rem 1.8rem;border-radius:2rem;background:#0b1512}
+
+/* up next */
+#next{flex:none;margin-top:3.2rem}
+.q{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1rem}
+.q li{height:6.6rem;padding:0 1.2rem;display:grid;grid-template-columns:8rem minmax(0,1fr) 12.8rem minmax(0,1fr) 8rem;align-items:center;background:var(--card);border:.15rem solid var(--line);border-radius:1rem;font-weight:700;font-size:2.8rem}
+.q .n{width:3.4rem;height:3.4rem;border-radius:50%;display:grid;place-items:center;background:var(--slot);font-weight:900;font-size:1.8rem}
+.q .a{text-align:right}
+.q .vs{text-align:center;font-size:1.7rem;color:var(--muted)}
+.q .tag{text-align:right;padding-right:.8rem;font-weight:900;font-size:1.5rem;letter-spacing:.12em;text-transform:uppercase}
+.q li.next{background:#fbe8ad;border-color:#e3c468}
+.q li.empty{background:var(--slot);border-color:transparent} /* placeholder, so the tables above never change size */
+.q li.next .n{background:var(--ink);color:var(--card)}
+#msgbar{flex:none;margin-top:1.2rem;padding:1.1rem 2rem;background:var(--adv);color:var(--card);border-radius:1rem;font-weight:700;font-size:2.4rem;text-align:center;overflow-wrap:anywhere}
+
+/* finished */
+#champ{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.4rem;text-align:center}
+#champ img{width:26rem}
+#champ .cap{font-weight:900;font-size:2.4rem;letter-spacing:.16em;text-transform:uppercase;color:var(--live)}
+#champ .who{width:100%;font:900 9rem/1.4 var(--font);letter-spacing:-.02em}
+#champ .ru{width:100%;font-weight:700;font-size:3.2rem;color:var(--muted);overflow-wrap:anywhere}
+
+/* bracket: every round is a column of equal slots, so a card sits exactly between the two that feed it and the
+   connector lines are plain CSS borders. Nothing to redraw on resize or full screen. */
+.legend{display:flex;gap:4rem;margin-right:4.4rem;font-weight:700;font-size:1.8rem}
+.legend span{display:flex;align-items:center;gap:.9rem}
+.sq{width:1.6rem;height:1.6rem;border-radius:.4rem;background:var(--orange)}
+.ck{flex:none;width:1.3em;height:1.3em;display:grid;place-items:center;border-radius:50%;background:var(--adv);color:var(--card);font-size:.78em;font-weight:900;font-style:normal;line-height:1}
+#bracket{flex:1;min-height:0;container-type:size;display:flex;gap:3.5rem}
+.round{flex:1 1 0;min-width:0;display:flex;flex-direction:column;font-size:min(2.2rem,calc((100cqh - 4rem)/(var(--n)*3.1)))} /* text shrinks so round one always fits */
+.round h3{flex:none;font:900 1.6rem/3.2rem var(--font);letter-spacing:.12em;text-transform:uppercase;text-align:center;white-space:nowrap}
+.col{flex:1;min-height:0;display:flex;flex-direction:column}
+.slot{flex:1;min-height:0;position:relative;display:flex;align-items:center}
+.slot::before,.slot::after{content:"";position:absolute;width:1.75rem;border:0 solid var(--line)}
+.slot::before{right:100%;top:calc(50% - .1rem);border-top-width:.2rem}
+.slot::after{left:100%;border-right-width:.2rem}
+.slot:nth-child(odd)::after{top:calc(50% - .1rem);bottom:0;border-top-width:.2rem}
+.slot:nth-child(even)::after{top:0;bottom:calc(50% - .1rem);border-bottom-width:.2rem}
+.round:first-child .slot::before,.round:last-child .slot::after{display:none}
+.slot.done::after,.slot.fed::before{border-color:var(--adv)}
+.match{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;background:var(--card);border:.15rem solid var(--line);border-radius:.5rem}
+.match.future{background:var(--slot)}
+.match.gold{border-color:var(--gold);box-shadow:0 0 0 .15rem var(--gold)}
+.match.live{border-color:var(--orange);box-shadow:0 0 0 .15rem var(--orange)}
+.row{grid-column:1;min-width:0;height:1.3em;padding:0 .5em;display:flex;align-items:center;gap:.4em;line-height:1.3;font-weight:700}
+.row .nm{flex:1;min-width:0}
+.row.won{color:var(--adv)}
+.row.lost,.row.tbd{font-weight:500;color:var(--muted)}
+.row.bye{height:1.625em;font-size:.8em;font-style:italic;font-weight:500;color:var(--muted)}
+.lbl{grid-column:2;grid-row:1/3;margin-right:.45em;padding:0 .5em;border-radius:.35em;background:var(--live);color:var(--card);font-weight:700;font-size:.85em;line-height:1.55;white-space:nowrap}
+.trophy{position:absolute;left:50%;bottom:calc(50% + 2.4em);width:9rem;transform:translateX(-50%)}
+
+/* setup */
+#setup{margin:auto;width:min(84rem,100%);max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:1.6rem;padding:3.2rem 3.6rem;background:var(--card);border-radius:1.6rem;box-shadow:0 .5rem var(--ink),0 .8rem .6rem rgb(18 63 50/28%)}
+#setup label{font-weight:700}
+.field{width:100%;padding:1.4rem 2rem;background:var(--card);border:.15rem solid var(--line);border-radius:1rem;font-size:2.3rem}
+#names{min-height:24rem;height:38rem;resize:vertical}
+#tables-n{width:11rem}
+.line{display:flex;align-items:center;gap:1.6rem;flex-wrap:wrap}
+.sw{appearance:none;flex:none;position:relative;width:6.4rem;height:3.6rem;margin:0;border-radius:2rem;background:var(--muted);cursor:pointer}
+.sw::before{content:"";position:absolute;top:.4rem;left:.4rem;width:2.8rem;height:2.8rem;border-radius:50%;background:var(--card);transition:transform .15s}
+.sw:checked{background:var(--adv)}
+.sw:checked::before{transform:translateX(2.8rem)}
+
+/* settings drawer */
+dialog{margin:0 0 0 auto;width:min(73rem,100vw);max-width:100vw;height:100%;max-height:none;padding:3.4rem 4.8rem 3rem 4.4rem;border:0;background:var(--paper);color:var(--ink);overflow:auto}
+dialog::backdrop{background:rgb(18 63 50/26%)}
+#prefs{min-height:100%;display:flex;flex-direction:column;gap:2rem}
+#prefs .headrow{margin:0}
+#prefs label,#prefs h3{font-weight:700;font-size:2.4rem}
+#prefs h3{font-size:3rem}
+#prefs hr{width:100%;margin:1rem 0;border:0;border-top:.2rem solid var(--line)}
+#prefs .x{padding:1.2rem}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2.6rem;counter-reset:s}
+.steps li{counter-increment:s;position:relative;padding-left:5.4rem}
+.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:3.6rem;height:3.6rem;display:grid;place-items:center;border-radius:50%;background:var(--ink);color:var(--card);font-weight:900;font-size:1.8rem}
+.steps b{display:block;margin-bottom:.4rem;font-size:2.3rem;color:var(--adv)}
+.hue{appearance:none;flex:none;width:100%;height:3.6rem;margin:0;border-radius:2rem;cursor:pointer; /* the track shows every table color on offer */
+  background:linear-gradient(90deg in oklch,oklch(56% .105 0),oklch(56% .105 60),oklch(56% .105 120),oklch(56% .105 180),oklch(56% .105 240),oklch(56% .105 300),oklch(56% .105 360))}
+.hue::-webkit-slider-thumb{appearance:none;width:4.4rem;height:4.4rem;border-radius:50%;border:.5rem solid var(--card);background:oklch(56% .105 var(--hue,165));box-shadow:0 .2rem .5rem rgb(18 63 50/45%)}
+.hue::-moz-range-thumb{box-sizing:border-box;width:4.4rem;height:4.4rem;border-radius:50%;border:.5rem solid var(--card);background:oklch(56% .105 var(--hue,165));box-shadow:0 .2rem .5rem rgb(18 63 50/45%)}
+#io-msg{font-weight:700;color:var(--live)}
+.foot{margin-top:auto;display:flex;align-items:center;gap:1.2rem;position:sticky;bottom:-3rem;margin-bottom:-3rem;padding:1.6rem 0 3rem;background:var(--paper);box-shadow:0 -.2rem var(--line)} /* Save stays in reach when the drawer scrolls */
+#reset{margin-right:auto;color:var(--live)}
+
+@media (max-aspect-ratio:1/1),(max-width:700px){ /* narrow or upright: live play and queue first, the page scrolls, the bracket scrolls sideways by itself */
+  html{font-size:max(5.4px,1.4vw);height:auto}
+  body{height:auto;min-height:100%}
+  header{height:auto;flex-wrap:wrap;padding:2rem 3.8rem}
+  #play{display:flex;flex-direction:column;gap:5rem}
+  #courts{flex:none;grid-auto-rows:27rem}
+  .tree::before,.legend{display:none}
+  #bracket{flex:none;height:88rem;overflow-x:auto}
+  .round{flex:0 0 24rem}
+  #champ{padding:6rem 0}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<link rel="stylesheet" href="assets/surfaces.css">
+</head>
+<body>
+<header>
+  <img src="assets/paddles.webp" alt="">
+  <h1 id="title">Ping Pong Tournament</h1>
+  <div class="prog" id="prog" hidden>
+    <span id="progtext"></span>
+    <div class="bar" id="bar" role="progressbar" aria-labelledby="progtext" aria-valuemin="0"><i id="progbar"></i></div>
+  </div>
+  <div class="tools">
+    <button class="btn" id="undo" type="button" hidden><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>Undo last result</button>
+    <button class="btn" id="fs" type="button"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Full screen</button>
+    <button class="btn" id="settings" type="button"><svg viewBox="0 0 24 24"><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></svg>Settings</button>
+  </div>
+</header>
+<div class="stripes"></div>
+
+<main>
+  <form id="setup">
+    <h2>Set up the tournament</h2>
+    <label for="names">Players, one name per line</label>
+    <textarea class="field" id="names" placeholder="Paste your list here" spellcheck="false"></textarea>
+    <p id="count" class="muted" aria-live="polite"></p>
+    <div class="line">
+      <label for="tables-n">Tables</label>
+      <input class="field" id="tables-n" type="number" min="1" max="12" value="4">
+    </div>
+    <div class="line">
+      <input class="sw" id="shuffle" type="checkbox" role="switch" checked>
+      <label for="shuffle">Shuffle the draw</label>
+      <span class="muted">Off: the list order is the seeding.</span>
+    </div>
+    <div class="line">
+      <button class="btn go">Start tournament</button>
+      <button class="plain" id="sample" type="button">Fill in 26 sample names</button>
+    </div>
+  </form>
+
+  <div id="play" hidden>
+    <section class="side">
+      <div id="live">
+        <h2>Playing now</h2>
+        <div id="courts"></div>
+        <div id="next">
+          <div class="headrow"><h2>Up next</h2></div>
+          <ol class="q" id="queue"></ol>
+        </div>
+        <p id="msgbar" hidden></p>
+      </div>
+      <div id="champ" hidden aria-live="polite"></div>
+    </section>
+    <section class="tree">
+      <div class="headrow">
+        <h2>Tournament bracket</h2>
+        <div class="legend"><span><b class="ck">✓</b>Advanced</span><span><i class="sq"></i>Playing now</span></div>
+      </div>
+      <div id="bracket"></div>
+    </section>
+  </div>
+</main>
+
+<dialog id="drawer" aria-labelledby="drawer-h">
+  <form id="prefs">
+    <div class="headrow">
+      <h2 id="drawer-h">Settings</h2>
+      <button class="btn x" id="close" type="button" aria-label="Close settings"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <hr>
+    <label for="f-title">Tournament title</label>
+    <input class="field" id="f-title" maxlength="60">
+    <div class="headrow">
+      <label for="f-show">Show message below Up next</label>
+      <input class="sw" id="f-show" type="checkbox" role="switch">
+    </div>
+    <textarea class="field" id="f-msg" rows="2" aria-label="Message"></textarea>
+    <p class="muted">You can edit this message even when it’s hidden.</p>
+    <label for="f-hue">Table color</label>
+    <input class="hue" id="f-hue" type="range" min="0" max="360">
+    <hr>
+    <h3>Save file</h3>
+    <p class="muted">Export saves the bracket and every result as a text file you can read and edit. Import loads one back.</p>
+    <div class="line">
+      <button class="btn" id="export" type="button">Export bracket</button>
+      <button class="btn" id="import" type="button">Import bracket</button>
+      <input id="file" type="file" accept=".txt,text/plain" hidden>
+    </div>
+    <p id="io-msg" role="alert" hidden></p>
+    <hr>
+    <h3>How to run a match</h3>
+    <ol class="steps">
+      <li><b>Send players to their tables</b>Each table shows the two players who play there.</li>
+      <li><b>Record the winner</b>Tap the winner’s name on the table. Use Undo last result if you pick the wrong player.</li>
+      <li><b>Call the next pair</b>When a table opens, call the first pair under Up next.</li>
+    </ol>
+    <div class="foot">
+      <button class="plain" id="reset" type="button">New tournament</button>
+      <button class="plain" id="cancel" type="button">Cancel</button>
+      <button class="btn go">Save changes</button>
+    </div>
+  </form>
+</dialog>
+
+<script id="logic">
+// Bracket logic, no DOM. A match is {p:[name|null, name|null], w:0|1|null, t:table number|null}.
+// In round 0 a null player is a bye; in later rounds it means "not decided yet".
+function seedOrder(size){ // standard seeding: 1 v last, byes land on the top seeds, never two byes in one match
+  let o=[1];
+  while(o.length<size) o=o.flatMap(s=>[s,o.length*2+1-s]);
+  return o;
+}
+function win(s,r,i,side){
+  const m=s.rounds[r][i];
+  m.w=side; m.t=null;
+  if(r+1<s.rounds.length) s.rounds[r+1][i>>1].p[i&1]=m.p[side];
+}
+function assign(s){ // give every free table the earliest ready match
+  const all=s.rounds.flat(), busy=new Set(all.map(m=>m.t).filter(Boolean));
+  for(const m of all) if(m.w===null&&m.t===null&&m.p[0]!==null&&m.p[1]!==null){
+    let t=1; while(busy.has(t)) t++;
+    if(t>s.tables) break;
+    m.t=t; busy.add(t);
+  }
+}
+function build(names,tables,shuffle){
+  names=[...names];
+  if(shuffle) for(let i=names.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[names[i],names[j]]=[names[j],names[i]]}
+  let size=2; while(size<names.length) size*=2;
+  const order=seedOrder(size), rounds=[];
+  for(let n=size/2;n>=1;n/=2) rounds.push(Array.from({length:n},()=>({p:[null,null],w:null,t:null})));
+  rounds[0].forEach((m,i)=>{m.p=[names[order[2*i]-1]??null,names[order[2*i+1]-1]??null]});
+  const s={tables,rounds,history:[]};
+  rounds[0].forEach((m,i)=>{if(m.p[1]===null) win(s,0,i,0)});
+  assign(s);
+  return s;
+}
+function shortNames(names){ // "First L."; when two players would look the same, take more of the last name
+  const out=Object.create(null); names=[...new Set(names)];
+  for(let k=1;;k++){
+    const todo=names.filter(n=>!(n in out)); if(!todo.length) return out;
+    const mk=n=>{const w=n.trim().split(/\s+/),l=w.at(-1);return w.length<2||k>=l.length?n:`${w[0]} ${l.slice(0,k)}.`};
+    const count=Object.create(null); todo.forEach(n=>count[mk(n)]=(count[mk(n)]||0)+1);
+    todo.forEach(n=>{if(count[mk(n)]===1||mk(n)===n) out[n]=mk(n)});
+  }
+}
+function roundName(r,n=S.rounds.length){const left=n-r;return left===1?'Final':left===2?'Semifinals':left===3?'Quarterfinals':'Round '+(r+1)}
+function toText(s,P){ // the save file: plain text a person can read and fix by hand
+  const out=['# Ping pong bracket save file','# Each match is written as:  Player vs Player = Winner',
+    '# Nothing after the = means not played yet. "= table 2" means it is being played at table 2 right now.',
+    '# You can edit this file and load it back with Import bracket. Lines that start with # are ignored.',
+    '# Table color is a number from 0 to 360 around the color wheel.','',
+    `Title: ${P.title}`,`Tables: ${s.tables}`,`Table color: ${P.hue}`,`Show message: ${P.showMsg?'yes':'no'}`,`Message: ${P.msg.replace(/\s*\n\s*/g,' ')}`];
+  s.rounds.forEach((ms,r)=>{
+    out.push('',roundName(r,s.rounds.length));
+    for(const m of ms) out.push(r===0&&m.p[1]===null?`${m.p[0]} vs (bye)`:`${m.p[0]??'?'} vs ${m.p[1]??'?'} =${m.w!==null?' '+m.p[m.w]:m.t?' table '+m.t:''}`);
+  });
+  return out.join('\n')+'\n';
+}
+function fromText(text){ // reads a save file back; throws Error('Line 12: …') so a hand-edited file says what is wrong with it
+  const set={}, file=[];
+  text.split(/\r?\n/).forEach((raw,k)=>{
+    const line=raw.trim(), ln=k+1; if(!line||line[0]==='#') return;
+    const kv=!file.length&&line.match(/^(title|tables|table color|show message|message)\s*:(.*)$/i);
+    if(kv) return set[kv[1].toLowerCase()]=kv[2].trim();
+    if(!/\svs\s/i.test(line)) return file.push({ln,ms:[]}); // any other line is a round heading
+    const eq=line.lastIndexOf('='), p=(eq<0?line:line.slice(0,eq)).split(/\s+vs\s+/i).map(x=>x.trim());
+    if(p.length!==2||!p[0]||!p[1]) throw Error(`Line ${ln}: write a match as "Player vs Player = Winner".`);
+    if(!file.length) file.push({ln,ms:[]});
+    file.at(-1).ms.push({ln,p:p.map(x=>x==='?'||/^\(bye\)$/i.test(x)?null:x),res:eq<0?'':line.slice(eq+1).trim()});
+  });
+  const n=file[0]?.ms.length||0, rounds=[], seen=new Set(), at=[];
+  if(!n||n&(n-1)) throw Error(`The first round needs 1, 2, 4, 8, 16 or 32 matches, and this file has ${n}.`);
+  for(let k=n;k>=1;k/=2) rounds.push(Array.from({length:k},()=>({p:[null,null],w:null,t:null})));
+  const s={tables:Math.max(1,Math.min(12,Math.floor(+set.tables)||4)),rounds,history:[]};
+  file.forEach((f,r)=>{
+    const room=rounds[r]?.length??0; // earlier rounds are done by the time a round is read, so its players are known
+    if(f.ms.length>room) throw Error(`Line ${(f.ms[room]??f).ln}: there are more matches here than the first round leads to.`);
+    f.ms.forEach((x,i)=>{
+      const m=rounds[r][i];
+      if(r===0){
+        if(x.p[0]===null) throw Error(`Line ${x.ln}: put the player first, as "Player vs (bye)".`);
+        for(const q of x.p) if(q!==null){if(seen.has(q)) throw Error(`Line ${x.ln}: ${q} is in the first round twice.`); seen.add(q)}
+        m.p=x.p;
+        if(x.p[1]===null) return win(s,0,i,0);
+      }else if(x.p[0]!==m.p[0]||x.p[1]!==m.p[1]) throw Error(`Line ${x.ln}: the results above make this match ${m.p[0]??'?'} vs ${m.p[1]??'?'}.`);
+      const t=x.res.match(/^table\s*(\d+)$/i);
+      if(t) return at.push([m,+t[1]]);
+      if(!x.res) return;
+      const side=m.p.indexOf(x.res);
+      if(side<0||m.p.includes(null)) throw Error(`Line ${x.ln}: the winner has to be ${m.p[0]??'?'} or ${m.p[1]??'?'}.`);
+      win(s,r,i,side);
+    });
+  });
+  if(seen.size<2) throw Error('The first round needs at least two players.');
+  for(const [m,t] of at) if(m.w===null&&!m.p.includes(null)&&t>=1&&t<=s.tables&&!rounds.flat().some(o=>o.t===t)) m.t=t; // keep games where they are being played
+  assign(s);
+  const P={};
+  if(set.title) P.title=set.title.slice(0,60);
+  if('message' in set) P.msg=set.message;
+  if('show message' in set) P.showMsg=/^(yes|on|true)$/i.test(set['show message']);
+  if(set['table color']&&isFinite(set['table color'])) P.hue=Math.max(0,Math.min(360,Math.round(+set['table color'])));
+  return {S:Object.assign(s,{names:[...seen].join('\n')}),P};
+}
+function selfTest(){ // plays random tournaments to the end; run selfTest() in the console
+  const ok=(c,...a)=>{if(!c) throw Error(a.join(' '))};
+  for(let n=2;n<=40;n++) for(let t=1;t<=5;t++){
+    const s=build(Array.from({length:n},(_,i)=>'P'+i),t,true); let played=0;
+    ok(s.rounds[0].every(m=>m.p[0]!==null),'double bye',n);
+    for(;;){
+      const live=s.rounds.flat().filter(m=>m.t);
+      ok(new Set(live.map(m=>m.t)).size===live.length&&live.every(m=>m.t<=t&&m.p[0]!==null&&m.p[1]!==null),'bad tables',n,t);
+      ok(new Set(live.flatMap(m=>m.p)).size===live.length*2,'player at two tables',n,t);
+      const ready=s.rounds.flat().filter(m=>m.w===null&&m.p[0]!==null&&m.p[1]!==null).length;
+      ok(live.length===Math.min(t,ready),'idle table',n,t);
+      ok(JSON.stringify(fromText(toText(s,{title:'T',hue:1,msg:''})).S.rounds)===JSON.stringify(s.rounds),'save file',n,t);
+      const r=s.rounds.findIndex(ms=>ms.some(m=>m.t)); if(r<0) break;
+      win(s,r,s.rounds[r].findIndex(m=>m.t),Math.random()<.5?0:1); assign(s); played++;
+    }
+    ok(played===n-1&&s.rounds.at(-1)[0].w!==null,'unfinished',n,t);
+  }
+  const sn=shortNames(['Sam Smith','Sam Stone','Ana Lee','Kai','Kai']);
+  ok(sn['Ana Lee']==='Ana L.'&&sn.Kai==='Kai'&&sn['Sam Smith']==='Sam Sm.'&&sn['Sam Stone']==='Sam St.','short names');
+  const bad=(txt,re)=>{try{fromText(txt)}catch(e){return ok(re.test(e.message),'wrong error:',e.message)} ok(0,'bad save file was accepted:',txt)};
+  bad('Round 1\nA vs B = C',/^Line 2/); bad('A vs B\nC vs D\nE vs F',/has 3/); bad('A vs B = A\nC vs D = C\nFinal\nA vs D =',/^Line 4/); bad('A vs B\nA vs C',/twice/);
+  const f=fromText('Title: Cup\nTables: 2\nTable color: 300\nSmith, Jo vs B = Smith, Jo\nC vs D = table 2\n');
+  ok(f.P.title==='Cup'&&f.P.hue===300&&f.S.rounds[1][0].p[0]==='Smith, Jo'&&f.S.rounds[0][1].t===2&&f.S.names==='Smith, Jo\nB\nC\nD','hand-written save file');
+  return 'ok';
+}
+</script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+const KEY='pingpong-bracket-v1', PKEY='pingpong-prefs-v1'; // results and preferences are saved apart
+const PREFS={title:'Ping Pong Tournament',hue:165,showMsg:false,msg:'Finished your game? Tell your teacher who won!'};
+const CK='<b class="ck" title="Advanced">✓</b>';
+let S, P, SHORT={}, armed=0;
+
+const parse=()=>$('names').value.split('\n').map(s=>s.trim()).filter(Boolean);
+// shortcut: browser storage only, so the bracket lives on this one device and browser; move to a shared store if several people need to score.
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S)); localStorage.setItem(PKEY,JSON.stringify(P))}catch{}}
+const setHue=h=>document.documentElement.style.setProperty('--hue',h);
+const nm=(n,cls='')=>`<span class="nm ${cls}" data-full="${esc(n)}" title="${esc(n)}">${esc(n)}</span>`;
+
+function fit(el){ // the full name, then "First L.", then smaller type. A word is never split.
+  el.style.fontSize=''; el.textContent=el.dataset.full;
+  if(el.scrollWidth>el.clientWidth) el.textContent=SHORT[el.dataset.full]||el.dataset.full;
+  if(el.scrollWidth>el.clientWidth) el.style.fontSize=parseFloat(getComputedStyle(el).fontSize)*el.clientWidth/el.scrollWidth*.96+'px';
+}
+const fitAll=()=>document.querySelectorAll('.nm').forEach(fit);
+
+function count(){
+  const n=parse(), dup=new Set(n).size<n.length;
+  let size=2; while(size<n.length) size*=2;
+  $('count').textContent=n.length<2?'Add at least two names.':
+    `${n.length} players · ${n.length-1} matches · ${size-n.length} automatic advances`+(dup?' · repeated names get a number':'');
+}
+
+function render(){
+  $('title').textContent=$('title').title=P.title; setHue(P.hue);
+  const on=!!S.rounds;
+  $('setup').hidden=on; $('play').hidden=$('prog').hidden=$('undo').hidden=$('reset').hidden=$('export').hidden=!on;
+  if(!on) return count();
+  const all=S.rounds.flatMap((ms,r)=>ms.map((m,i)=>({m,r,i})));
+  const ready=m=>m.p[0]!==null&&m.p[1]!==null;
+  const players=S.rounds[0].flatMap(m=>m.p).filter(p=>p!==null);
+  SHORT=shortNames(players);
+
+  const played=all.filter(x=>x.m.w!==null&&x.m.p[1]!==null).length, total=players.length-1;
+  $('progtext').textContent=`${played} of ${total} matches played`;
+  $('progbar').style.width=100*played/total+'%';
+  $('bar').ariaValueMax=total; $('bar').ariaValueNow=played;
+  $('undo').disabled=!S.history.length;
+
+  const final=S.rounds.at(-1)[0], over=final.w!==null;
+  $('live').hidden=over; $('champ').hidden=!over;
+  if(over) $('champ').innerHTML=`<img src="assets/trophy.webp" alt=""><p class="cap">Champion</p><p class="who">${nm(final.p[final.w])}</p><p class="ru">Runner-up: ${esc(final.p[1-final.w])}</p>`;
+
+  const live=all.filter(x=>x.m.t);
+  const nums=Array.from({length:S.tables},(_,k)=>k+1); // every table is always drawn, so nothing on the left moves or resizes
+  $('courts').style.setProperty('--cols',Math.ceil(Math.sqrt(nums.length)));
+  $('courts').innerHTML=nums.map(t=>{
+    const x=live.find(x=>x.m.t===t);
+    return `<div class="tbl"><div class="tbl-head"><b>Table ${t}</b><span>${x?roundName(x.r):''}</span></div>`+
+      (x?`<div class="court">${[0,1].map(s=>`<button type="button" data-r="${x.r}" data-i="${x.i}" data-s="${s}" aria-label="${esc(x.m.p[s])} wins at table ${t}">${nm(x.m.p[s])}</button>`).join('')}</div>`
+        :`<div class="court open"><span>Open</span></div>`)+`</div>`;
+  }).join('');
+
+  const waiting=all.filter(x=>x.m.w===null&&x.m.t===null&&ready(x.m)); // same order the tables are filled in
+  $('queue').innerHTML=[0,1,2,3].map(k=>{ // always four rows
+    const x=waiting[k]; if(!x) return '<li class="empty" aria-hidden="true"></li>';
+    return `<li class="${k?'':'next'}"><span class="n">${k+1}</span>${nm(x.m.p[0],'a')}<span class="vs">vs</span>${nm(x.m.p[1])}<span class="tag">${k?'':'Next'}</span></li>`;
+  }).join('');
+  $('msgbar').hidden=!(P.showMsg&&P.msg.trim()); $('msgbar').textContent=P.msg;
+
+  $('bracket').style.setProperty('--n',S.rounds[0].length);
+  $('bracket').innerHTML=S.rounds.map((ms,r)=>`<div class="round"><h3>${roundName(r)}</h3><div class="col">${ms.map((m,i)=>{
+    const last=r===S.rounds.length-1, bye=r===0&&m.p[1]===null;
+    const fed=r>0&&(S.rounds[r-1][2*i].w!==null||S.rounds[r-1][2*i+1].w!==null);
+    const rows=[0,1].map(s=>{
+      if(m.p[s]===null) return bye?'<div class="row bye">Auto-advance</div>':'<div class="row tbd">—</div>';
+      const c=m.w===null?'':m.w===s?'won':'lost';
+      return `<div class="row ${c}">${nm(m.p[s])}${c==='won'?CK:''}</div>`;
+    }).join('');
+    const cls=(m.p[0]===null&&m.p[1]===null?' future':'')+(m.t?' live':last?' gold':'');
+    return `<div class="slot${m.w!==null?' done':''}${fed?' fed':''}">${last?'<img class="trophy" src="assets/trophy.webp" alt="">':''}<div class="match${cls}">${rows}${m.t?`<span class="lbl">Table ${m.t}</span>`:''}</div></div>`;
+  }).join('')}</div></div>`).join('');
+  fitAll();
+}
+
+$('courts').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  S.history.push(JSON.stringify(S.rounds));
+  win(S,+b.dataset.r,+b.dataset.i,+b.dataset.s); assign(S); save(); render();
+});
+$('undo').addEventListener('click',()=>{
+  if(S.history.length){S.rounds=JSON.parse(S.history.pop()); save(); render()}
+});
+$('fs').addEventListener('click',()=>{ // the viewer may refuse full screen; then nothing happens
+  try{(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen())?.catch(()=>{})}catch{}
+});
+addEventListener('resize',()=>requestAnimationFrame(fitAll)); // also fires on entering and leaving full screen
+
+const disarm=()=>{clearTimeout(armed); armed=0; $('reset').textContent='New tournament'};
+$('settings').addEventListener('click',()=>{ // fields are refilled on every open, so closing any other way discards edits
+  $('f-title').value=P.title; $('f-show').checked=P.showMsg; $('f-msg').value=P.msg; $('f-hue').value=P.hue;
+  $('io-msg').hidden=true; disarm(); $('drawer').showModal();
+});
+for(const id of ['close','cancel']) $(id).addEventListener('click',()=>$('drawer').close());
+$('prefs').addEventListener('submit',e=>{
+  e.preventDefault();
+  P={title:$('f-title').value.trim()||PREFS.title,hue:+$('f-hue').value,showMsg:$('f-show').checked,msg:$('f-msg').value};
+  save(); $('drawer').close(); render();
+});
+$('f-hue').addEventListener('input',e=>setHue(e.target.value)); // the tables behind the drawer change as you drag
+$('drawer').addEventListener('close',()=>setHue(P.hue)); // closing without saving puts the saved color back
+$('export').addEventListener('click',()=>{
+  const a=document.createElement('a');
+  a.href='data:text/plain;charset=utf-8,'+encodeURIComponent(toText(S,P));
+  a.download=(P.title.replace(/[^\w -]+/g,'').trim()||'bracket')+'.txt'; a.click();
+});
+$('import').addEventListener('click',()=>$('file').click());
+$('file').addEventListener('change',async e=>{
+  const f=e.target.files[0]; e.target.value=''; if(!f) return; // cleared so the same file can be picked again after fixing it
+  let d;
+  try{if(f.size>1e6) throw Error('It is too big to be a bracket.'); d=fromText(await f.text())}
+  catch(err){$('io-msg').hidden=false; return $('io-msg').textContent='That file was not loaded. '+err.message}
+  if(S.rounds&&!confirm('Replace the bracket on screen with the one in this file?')) return;
+  Object.assign(S,d.S); Object.assign(P,d.P);
+  $('names').value=S.names; $('tables-n').value=S.tables;
+  save(); $('drawer').close(); render();
+});
+$('reset').addEventListener('click',()=>{ // confirm() is blocked in the viewer, so ask for a second click
+  if(armed){disarm(); S.rounds=null; S.history=[]; save(); $('drawer').close(); render()}
+  else{$('reset').textContent='Click again to clear all results'; armed=setTimeout(disarm,4000)}
+});
+
+$('setup').addEventListener('input',()=>{
+  S.names=$('names').value; S.shuffle=$('shuffle').checked;
+  S.tables=Math.max(1,Math.min(12,Math.floor(+$('tables-n').value)||4));
+  save(); count();
+});
+$('setup').addEventListener('submit',e=>{
+  e.preventDefault();
+  const seen=Object.create(null), n=parse().map(x=>seen[x]?`${x} (${++seen[x]})`:(seen[x]=1,x)); // a repeated name becomes "Name (2)"
+  if(n.length<2) return $('names').focus();
+  Object.assign(S,build(n,S.tables,S.shuffle)); save(); render();
+});
+$('sample').addEventListener('click',()=>{
+  $('names').value='Ava,Ben,Cora,Dev,Eli,Finn,Gia,Hugo,Iris,Jude,Kai,Lena,Milo,Nora,Omar,Pia,Quinn,Rosa,Sam,Tess,Uma,Vik,Wren,Xavi,Yara,Zane'.split(',').join('\n');
+  $('names').dispatchEvent(new Event('input',{bubbles:true}));
+});
+
+const get=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
+S=Object.assign({names:'',tables:4,shuffle:true,rounds:null,history:[]},get(KEY));
+P=Object.assign({},PREFS,get(PKEY));
+$('names').value=S.names; $('tables-n').value=S.tables; $('shuffle').checked=S.shuffle;
+render();
+</script>
+</body>
+</html>
