@@ -506,8 +506,11 @@ function render(){
   fitAll();
 }
 
+let tapped=0;
 $('courts').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return;
+  const quick=e.timeStamp-tapped<600; tapped=e.timeStamp;
+  if(quick) return; // the second tap of a double-tap would pick a winner for the pair that was just seated
   S.history.push(JSON.stringify(S.rounds));
   win(S,+b.dataset.r,+b.dataset.i,+b.dataset.s); assign(S); save(); render();
 });
