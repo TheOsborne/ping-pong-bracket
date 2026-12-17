@@ -26,6 +26,7 @@ button{cursor:pointer}
 .muted{color:var(--muted)}
 .nm{display:block;max-width:100%;white-space:nowrap;overflow:hidden}
 .nm[draggable]{cursor:grab}
+#bracket .nm{-webkit-user-select:none;user-select:none} /* a double-click renames, so it should not also select the word */
 .nm.over{outline:.3rem dashed var(--orange);outline-offset:.2rem;border-radius:.4rem} /* the name a dragged one would trade places with */
 .court .nm.over{outline-color:var(--gold)}
 
@@ -130,7 +131,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;padding:2.4rem 3.8re
 #setup label{font-weight:700}
 .field{width:100%;padding:1.4rem 2rem;background:var(--card);border:.15rem solid var(--line);border-radius:1rem;font-size:2.3rem}
 #names{min-height:24rem;height:38rem;resize:vertical}
-#tables-n{width:11rem}
+#tables-n,#f-tables{width:11rem}
 .line{display:flex;align-items:center;gap:1.6rem;flex-wrap:wrap}
 .sw{appearance:none;flex:none;position:relative;width:6.4rem;height:3.6rem;margin:0;border-radius:2rem;background:var(--muted);cursor:pointer}
 .sw::before{content:"";position:absolute;top:.4rem;left:.4rem;width:2.8rem;height:2.8rem;border-radius:50%;background:var(--card);transition:transform .15s}
@@ -248,6 +249,11 @@ dialog::backdrop{background:rgb(18 63 50/26%)}
     </div>
     <textarea class="field" id="f-msg" rows="2" aria-label="Message"></textarea>
     <p class="muted">You can edit this message even when it’s hidden.</p>
+    <div class="headrow">
+      <label for="f-tables">Tables</label>
+      <input class="field" id="f-tables" type="number" min="1" max="12">
+    </div>
+    <p class="muted">Removing a table sends its pair back to Up next. To fix a name, double-click it in the bracket.</p>
     <label for="f-hue">Table color</label>
     <input class="hue" id="f-hue" type="range" min="0" max="360">
     <hr>
@@ -316,8 +322,18 @@ function shortNames(names){ // "First L."; when two players would look the same,
     todo.forEach(n=>{if(count[mk(n)]===1||mk(n)===n) out[n]=mk(n)});
   }
 }
-function swap(s,a,b){ // two players trade places in the draw. Only right before any result exists: then a name past round one is a bye carried forward, so renaming everywhere keeps the bracket true
+const clampTables=(v,d=4)=>Math.max(1,Math.min(12,Math.floor(+v)||d));
+function setTables(s,n){ // a table taken away sends its pair back to the front of Up next; an added table gets the next pair
+  s.tables=n;
+  for(const m of s.rounds.flat()) if(m.t>n) m.t=null;
+  assign(s);
+}
+function swap(s,a,b){ // every a becomes b and every b becomes a. Two players may trade places only before any result exists: then a name past round one is a bye carried forward, so the bracket stays true
   for(const m of s.rounds.flat()) m.p=m.p.map(p=>p===a?b:p===b?a:p);
+}
+function rename(s,a,b){ // b must be a new name. Also rewrites the undo history, so an undo does not bring the old name back
+  swap(s,a,b);
+  s.history=s.history.map(h=>{const o={rounds:JSON.parse(h)}; swap(o,a,b); return JSON.stringify(o.rounds)});
 }
 function roundName(r,n=S.rounds.length){const left=n-r;return left===1?'Final':left===2?'Semifinals':left===3?'Quarterfinals':'Round '+(r+1)}
 function toText(s,P){ // the save file: plain text a person can read and fix by hand
@@ -347,7 +363,7 @@ function fromText(text){ // reads a save file back; throws Error('Line 12: …')
   const n=file[0]?.ms.length||0, rounds=[], seen=new Set(), at=[];
   if(!n||n&(n-1)) throw Error(`The first round needs 1, 2, 4, 8, 16 or 32 matches, and this file has ${n}.`);
   for(let k=n;k>=1;k/=2) rounds.push(Array.from({length:k},()=>({p:[null,null],w:null,t:null})));
-  const s={tables:Math.max(1,Math.min(12,Math.floor(+set.tables)||4)),rounds,history:[]};
+  const s={tables:clampTables(set.tables),rounds,history:[]};
   file.forEach((f,r)=>{
     const room=rounds[r]?.length??0; // earlier rounds are done by the time a round is read, so its players are known
     if(f.ms.length>room) throw Error(`Line ${(f.ms[room]??f).ln}: there are more matches here than the first round leads to.`);
@@ -398,6 +414,10 @@ function selfTest(){ // plays random tournaments to the end; run selfTest() in t
   ok(sn['Ana Lee']==='Ana L.'&&sn.Kai==='Kai'&&sn['Sam Smith']==='Sam Sm.'&&sn['Sam Stone']==='Sam St.','short names');
   const w=build(['A','B','C','D','E'],2,false); swap(w,'A','E'); // A had a bye and E a match
   ok(w.rounds[1][0].p[0]==='E'&&w.rounds[0][1].p[1]==='A'&&JSON.stringify(fromText(toText(w,{title:'T',hue:1,msg:''})).S.rounds)===JSON.stringify(w.rounds),'swap');
+  const g=build('ABCDEFGH'.split(''),4,false), at=()=>g.rounds.flat().map(m=>m.t).filter(Boolean).sort().join();
+  setTables(g,2); ok(at()==='1,2','fewer tables',at()); setTables(g,3); ok(at()==='1,2,3','more tables',at());
+  g.history.push(JSON.stringify(g.rounds)); win(g,0,0,0); rename(g,'A','Al');
+  ok(g.rounds[1][0].p[0]==='Al'&&JSON.parse(g.history[0])[0][0].p[0]==='Al'&&!JSON.stringify(g).includes('"A"'),'rename');
   const bad=(txt,re)=>{try{fromText(txt)}catch(e){return ok(re.test(e.message),'wrong error:',e.message)} ok(0,'bad save file was accepted:',txt)};
   bad('Round 1\nA vs B = C',/^Line 2/); bad('A vs B\nC vs D\nE vs F',/has 3/); bad('A vs B = A\nC vs D = C\nFinal\nA vs D =',/^Line 4/); bad('A vs B\nA vs C',/twice/);
   const f=fromText('Title: Cup\nTables: 2\nTable color: 300\nSmith, Jo vs B = Smith, Jo\nC vs D = table 2\n');
@@ -506,8 +526,17 @@ $('play').addEventListener('drop',e=>{
   if(swappable&&n.dataset.full!==from){swap(S,from,n.dataset.full); save(); render()}
 });
 $('play').addEventListener('dragend',()=>held=null);
+$('bracket').addEventListener('dblclick',e=>{ // fix a name at any point. Not offered on the tables, where a tap records a winner
+  const n=e.target.closest('.nm'); if(!n) return;
+  const a=n.dataset.full, b=prompt('New name for '+a,a)?.trim();
+  if(!b||b===a) return;
+  if(S.rounds[0].some(m=>m.p.includes(b))) return alert(b+' is already in the bracket.'); // names tell players apart, so two can never match
+  rename(S,a,b);
+  $('names').value=S.names=S.names.split('\n').map(l=>l.trim()===a?b:l).join('\n'); // so New tournament starts from the fixed list
+  save(); render();
+});
 $('undo').addEventListener('click',()=>{
-  if(S.history.length){S.rounds=JSON.parse(S.history.pop()); save(); render()}
+  if(S.history.length){S.rounds=JSON.parse(S.history.pop()); setTables(S,S.tables); save(); render()} // setTables: the table count may have changed since that result
 });
 $('fs').addEventListener('click',()=>{ // the viewer may refuse full screen; then nothing happens
   try{(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen())?.catch(()=>{})}catch{}
@@ -516,13 +545,15 @@ addEventListener('resize',()=>requestAnimationFrame(fitAll)); // also fires on e
 
 const disarm=()=>{clearTimeout(armed); armed=0; $('reset').textContent='New tournament'};
 $('settings').addEventListener('click',()=>{ // fields are refilled on every open, so closing any other way discards edits
-  $('f-title').value=P.title; $('f-show').checked=P.showMsg; $('f-msg').value=P.msg; $('f-hue').value=P.hue;
+  $('f-title').value=P.title; $('f-show').checked=P.showMsg; $('f-msg').value=P.msg; $('f-hue').value=P.hue; $('f-tables').value=S.tables;
   $('io-msg').hidden=true; disarm(); $('drawer').showModal();
 });
 for(const id of ['close','cancel']) $(id).addEventListener('click',()=>$('drawer').close());
 $('prefs').addEventListener('submit',e=>{
   e.preventDefault();
   P={title:$('f-title').value.trim()||PREFS.title,hue:+$('f-hue').value,showMsg:$('f-show').checked,msg:$('f-msg').value};
+  const n=clampTables($('f-tables').value,S.tables);
+  if(n!==S.tables){S.rounds?setTables(S,n):S.tables=n; $('tables-n').value=n}
   save(); $('drawer').close(); render();
 });
 $('f-hue').addEventListener('input',e=>setHue(e.target.value)); // the tables behind the drawer change as you drag
@@ -550,7 +581,7 @@ $('reset').addEventListener('click',()=>{ // confirm() is blocked in the viewer,
 
 $('setup').addEventListener('input',()=>{
   S.names=$('names').value; S.shuffle=$('shuffle').checked;
-  S.tables=Math.max(1,Math.min(12,Math.floor(+$('tables-n').value)||4));
+  S.tables=clampTables($('tables-n').value);
   save(); count();
 });
 $('setup').addEventListener('submit',e=>{
