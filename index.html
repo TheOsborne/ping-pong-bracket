@@ -25,6 +25,9 @@ button{cursor:pointer}
 :focus-visible{outline:.4rem solid var(--orange);outline-offset:.3rem}
 .muted{color:var(--muted)}
 .nm{display:block;max-width:100%;white-space:nowrap;overflow:hidden}
+.nm[draggable]{cursor:grab}
+.nm.over{outline:.3rem dashed var(--orange);outline-offset:.2rem;border-radius:.4rem} /* the name a dragged one would trade places with */
+.court .nm.over{outline-color:var(--gold)}
 
 .btn{display:inline-flex;align-items:center;gap:1rem;background:var(--card);border:.15rem solid var(--line);border-radius:1rem;padding:1.1rem 2rem;font-weight:700;font-size:1.8rem;white-space:nowrap;box-shadow:0 .2rem .3rem rgb(18 63 50/12%)}
 .btn:disabled{opacity:.45;cursor:default}
@@ -313,6 +316,9 @@ function shortNames(names){ // "First L."; when two players would look the same,
     todo.forEach(n=>{if(count[mk(n)]===1||mk(n)===n) out[n]=mk(n)});
   }
 }
+function swap(s,a,b){ // two players trade places in the draw. Only right before any result exists: then a name past round one is a bye carried forward, so renaming everywhere keeps the bracket true
+  for(const m of s.rounds.flat()) m.p=m.p.map(p=>p===a?b:p===b?a:p);
+}
 function roundName(r,n=S.rounds.length){const left=n-r;return left===1?'Final':left===2?'Semifinals':left===3?'Quarterfinals':'Round '+(r+1)}
 function toText(s,P){ // the save file: plain text a person can read and fix by hand
   const out=['# Ping pong bracket save file','# Each match is written as:  Player vs Player = Winner',
@@ -390,6 +396,8 @@ function selfTest(){ // plays random tournaments to the end; run selfTest() in t
   }
   const sn=shortNames(['Sam Smith','Sam Stone','Ana Lee','Kai','Kai']);
   ok(sn['Ana Lee']==='Ana L.'&&sn.Kai==='Kai'&&sn['Sam Smith']==='Sam Sm.'&&sn['Sam Stone']==='Sam St.','short names');
+  const w=build(['A','B','C','D','E'],2,false); swap(w,'A','E'); // A had a bye and E a match
+  ok(w.rounds[1][0].p[0]==='E'&&w.rounds[0][1].p[1]==='A'&&JSON.stringify(fromText(toText(w,{title:'T',hue:1,msg:''})).S.rounds)===JSON.stringify(w.rounds),'swap');
   const bad=(txt,re)=>{try{fromText(txt)}catch(e){return ok(re.test(e.message),'wrong error:',e.message)} ok(0,'bad save file was accepted:',txt)};
   bad('Round 1\nA vs B = C',/^Line 2/); bad('A vs B\nC vs D\nE vs F',/has 3/); bad('A vs B = A\nC vs D = C\nFinal\nA vs D =',/^Line 4/); bad('A vs B\nA vs C',/twice/);
   const f=fromText('Title: Cup\nTables: 2\nTable color: 300\nSmith, Jo vs B = Smith, Jo\nC vs D = table 2\n');
@@ -403,13 +411,13 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
 const KEY='pingpong-bracket-v1', PKEY='pingpong-prefs-v1'; // results and preferences are saved apart
 const PREFS={title:'Ping Pong Tournament',hue:165,showMsg:false,msg:'Finished your game? Tell your teacher who won!'};
 const CK='<b class="ck" title="Advanced">✓</b>';
-let S, P, SHORT={}, armed=0;
+let S, P, SHORT={}, armed=0, swappable=false, held=null; // swappable: no result yet, so names can be dragged; held: the name being dragged
 
 const parse=()=>$('names').value.split('\n').map(s=>s.trim()).filter(Boolean);
 // shortcut: browser storage only, so the bracket lives on this one device and browser; move to a shared store if several people need to score.
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S)); localStorage.setItem(PKEY,JSON.stringify(P))}catch{}}
 const setHue=h=>document.documentElement.style.setProperty('--hue',h);
-const nm=(n,cls='')=>`<span class="nm ${cls}" data-full="${esc(n)}" title="${esc(n)}">${esc(n)}</span>`;
+const nm=(n,cls='')=>`<span class="nm ${cls}" data-full="${esc(n)}" title="${esc(n)}"${swappable?' draggable="true"':''}>${esc(n)}</span>`;
 
 function fit(el){ // the full name, then "First L.", then smaller type. A word is never split.
   el.style.fontSize=''; el.textContent=el.dataset.full;
@@ -436,7 +444,8 @@ function render(){
   SHORT=shortNames(players);
 
   const played=all.filter(x=>x.m.w!==null&&x.m.p[1]!==null).length, total=players.length-1;
-  $('progtext').textContent=`${played} of ${total} matches played`;
+  swappable=!played;
+  $('progtext').textContent=swappable&&total>1?'Drag a name onto another to swap them':`${played} of ${total} matches played`;
   $('progbar').style.width=100*played/total+'%';
   $('bar').ariaValueMax=total; $('bar').ariaValueNow=played;
   $('undo').disabled=!S.history.length;
@@ -482,6 +491,21 @@ $('courts').addEventListener('click',e=>{
   S.history.push(JSON.stringify(S.rounds));
   win(S,+b.dataset.r,+b.dataset.i,+b.dataset.s); assign(S); save(); render();
 });
+// Before the first result, dragging one name onto another (on a table, in Up next or in the bracket) trades their places.
+// shortcut: the browser's own drag and drop, so a touch screen needs a long press and the keyboard cannot do it; build pointer dragging if it must work by tap.
+const nmOf=e=>(e.target.closest?e.target:e.target.parentElement)?.closest('.nm');
+$('play').addEventListener('dragstart',e=>{
+  const n=nmOf(e); if(!n) return;
+  held=n.dataset.full; e.dataTransfer.setData('text/plain',held); e.dataTransfer.effectAllowed='move';
+});
+$('play').addEventListener('dragover',e=>{if(held&&nmOf(e)) e.preventDefault()}); // this is what lets a name take the drop
+for(const ev of ['dragenter','dragleave','drop']) $('play').addEventListener(ev,e=>nmOf(e)?.classList.toggle('over',ev==='dragenter'&&!!held));
+$('play').addEventListener('drop',e=>{
+  const n=nmOf(e), from=held; held=null; if(!n||!from) return;
+  e.preventDefault();
+  if(swappable&&n.dataset.full!==from){swap(S,from,n.dataset.full); save(); render()}
+});
+$('play').addEventListener('dragend',()=>held=null);
 $('undo').addEventListener('click',()=>{
   if(S.history.length){S.rounds=JSON.parse(S.history.pop()); save(); render()}
 });
