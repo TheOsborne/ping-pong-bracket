@@ -1,6 +1,6 @@
 # Ping pong bracket
 
-A single-elimination table tennis tournament runner for a classroom. Paste the names, set the number of tables, tap the winner at each table.
+A single-elimination table tennis tournament runner for a classroom. Paste the names, set the number of tables, tap the winner at each table. An optional consolation bracket keeps early losers playing.
 
 Run it: https://theosborne.github.io/ping-pong-bracket/
 

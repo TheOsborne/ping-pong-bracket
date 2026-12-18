@@ -59,7 +59,9 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;padding:2.4rem 3.8re
 #courts{flex:1;min-height:0;margin-top:2rem;padding-bottom:.9rem;display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:2.3rem 1.6rem}
 .tbl{background:var(--floor,var(--ink));min-height:0;display:flex;flex-direction:column;overflow:hidden;border-radius:1.6rem;box-shadow:0 .5rem var(--ink),0 .8rem .6rem rgb(18 63 50/28%)}
 .tbl-head{flex:none;height:5.2rem;padding:0 1.8rem;display:flex;align-items:center;justify-content:space-between;background:var(--ink);color:var(--card);font-weight:700;font-size:1.8rem}
-.tbl-head b{font-weight:900;font-size:2.6rem;letter-spacing:.02em;text-transform:uppercase}
+.tbl-head b{flex:none;font-weight:900;font-size:2.6rem;letter-spacing:.02em;text-transform:uppercase}
+.tbl-head span{min-width:0;margin-left:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tbl.low .tbl-head{background:var(--gold);color:var(--ink)} /* a consolation game */
 .court{position:relative;flex:1;min-height:0;margin:1.5rem 2.2rem 1.7rem;display:grid;grid-template-columns:1fr 1fr;background-color:var(--court);color:var(--card);box-shadow:0 .6rem 1rem rgb(0 0 0/45%)} /* the table top, seen from above on a dark floor */
 .court::before{content:"";position:absolute;inset:0;pointer-events:none;border:.3rem solid #f4f7ee; /* white edge lines, flush with the table edge */
   background:linear-gradient(100deg,rgb(255 255 255/10%),transparent 50%), /* soft light across the surface */
@@ -82,7 +84,8 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;padding:2.4rem 3.8re
 .q li{height:6.6rem;padding:0 1.2rem;display:grid;grid-template-columns:8rem minmax(0,1fr) 12.8rem minmax(0,1fr) 8rem;align-items:center;background:var(--card);border:.15rem solid var(--line);border-radius:1rem;font-weight:700;font-size:2.8rem}
 .q .n{width:3.4rem;height:3.4rem;border-radius:50%;display:grid;place-items:center;background:var(--slot);font-weight:900;font-size:1.8rem}
 .q .a{text-align:right}
-.q .vs{text-align:center;font-size:1.7rem;color:var(--muted)}
+.q .vs{text-align:center;font-size:1.7rem;line-height:1.2;color:var(--muted)}
+.q .vs small{display:block;font-weight:900;font-size:1.2rem;letter-spacing:.1em;text-transform:uppercase;color:var(--live)}
 .q .tag{text-align:right;padding-right:.8rem;font-weight:900;font-size:1.5rem;letter-spacing:.12em;text-transform:uppercase}
 .q li.next{background:#fbe8ad;border-color:#e3c468}
 .q li.empty{background:var(--slot);border-color:transparent} /* placeholder, so the tables above never change size */
@@ -98,6 +101,11 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;padding:2.4rem 3.8re
 
 /* bracket: every round is a column of equal slots, so a card sits exactly between the two that feed it and the
    connector lines are plain CSS borders. Nothing to redraw on resize or full screen. */
+.tabs{display:flex;gap:1.6rem} /* shown in place of the heading while the consolation bracket is on */
+.tab{padding:0 .4rem;background:none;border:0;border-bottom:.5rem solid transparent;font:900 3.4rem/1.3 var(--font);letter-spacing:-.02em;color:var(--muted);white-space:nowrap}
+.tab[aria-pressed=true]{color:var(--ink);border-color:var(--orange)}
+::view-transition{pointer-events:none} /* a tap during the dissolve between brackets still reaches the page */
+::view-transition-old(root),::view-transition-new(root){animation-duration:.7s}
 .legend{display:flex;gap:4rem;margin-right:4.4rem;font-weight:700;font-size:1.8rem}
 .legend span{display:flex;align-items:center;gap:.9rem}
 .sq{width:1.6rem;height:1.6rem;border-radius:.4rem;background:var(--orange)}
@@ -224,9 +232,10 @@ dialog::backdrop{background:rgb(18 63 50/26%)}
       </div>
       <div id="champ" hidden aria-live="polite"></div>
     </section>
-    <section class="tree">
+    <section class="tree" id="tree">
       <div class="headrow">
-        <h2>Tournament bracket</h2>
+        <h2 id="tree-h">Tournament bracket</h2>
+        <div class="tabs" id="tabs" hidden><button class="tab" type="button">Main</button><button class="tab" type="button">Consolation</button></div>
         <div class="legend"><span><b class="ck">✓</b>Advanced</span><span><i class="sq"></i>Playing now</span></div>
       </div>
       <div id="bracket"></div>
@@ -257,6 +266,16 @@ dialog::backdrop{background:rgb(18 63 50/26%)}
     <label for="f-hue">Table color</label>
     <input class="hue" id="f-hue" type="range" min="0" max="360">
     <hr>
+    <div class="headrow">
+      <label for="f-cons">Consolation bracket</label>
+      <input class="sw" id="f-cons" type="checkbox" role="switch">
+    </div>
+    <select class="field" id="f-drop" aria-label="Who plays in the consolation bracket">
+      <option value="first">Everyone who loses their first game</option>
+      <option value="r1">Round 1 losers only</option>
+    </select>
+    <p class="muted" id="drop-note"></p>
+    <hr>
     <h3>Save file</h3>
     <p class="muted">Export saves the bracket and every result as a text file you can read and edit. Import loads one back.</p>
     <div class="line">
@@ -283,19 +302,49 @@ dialog::backdrop{background:rgb(18 63 50/26%)}
 <script id="logic">
 // Bracket logic, no DOM. A match is {p:[name|null, name|null], w:0|1|null, t:table number|null}.
 // In round 0 a null player is a bye; in later rounds it means "not decided yet".
+// The consolation bracket, s.lower, is made of the same matches. There a place can also be NOBODY: it stays empty for good.
+const NOBODY=false;
+const ready=m=>!!m.p[0]&&!!m.p[1]; // two real players
+const shown=p=>p===NOBODY?'(bye)':p??'?'; // how a place is written in the save file
+const every=s=>[...s.rounds.flat(),...(s.lower??[]).flat()];
 function seedOrder(size){ // standard seeding: 1 v last, byes land on the top seeds, never two byes in one match
   let o=[1];
   while(o.length<size) o=o.flatMap(s=>[s,o.length*2+1-s]);
   return o;
 }
-function win(s,r,i,side){
-  const m=s.rounds[r][i];
-  m.w=side; m.t=null;
-  if(r+1<s.rounds.length) s.rounds[r+1][i>>1].p[i&1]=m.p[side];
+function matches(s){ // both brackets in the order tables are handed out: consolation round 1 keeps pace with main round 2 and so on, main first
+  const out=s.rounds.flatMap((ms,r)=>ms.map((m,i)=>({m,r,i,low:false,k:2*r})));
+  if(s.cons) (s.lower??[]).forEach((ms,r)=>ms.forEach((m,i)=>out.push({m,r,i,low:true,k:2*r+3})));
+  return out.sort((a,b)=>a.k-b.k);
 }
-function assign(s){ // give every free table the earliest ready match
-  const all=s.rounds.flat(), busy=new Set(all.map(m=>m.t).filter(Boolean));
-  for(const m of all) if(m.w===null&&m.t===null&&m.p[0]!==null&&m.p[1]!==null){
+function win(s,r,i,side,low){ // low: a consolation match; sync() carries its winner forward
+  const m=(low?s.lower:s.rounds)[r][i];
+  m.w=side; m.t=null;
+  if(!low&&r+1<s.rounds.length) s.rounds[r+1][i>>1].p[i&1]=m.p[side];
+}
+function sync(s){ // works out who is in the consolation bracket from the main results, keeping the consolation results already recorded
+  const n=s.rounds[0].length, old=s.lower;
+  if(!s.cons||n<2){for(const m of (old??[]).flat()) m.t=null; return} // switched off: it gives its tables back and keeps its results for later
+  const drop=i=>{ // who falls out of main round-one match i
+    const m=s.rounds[0][i], up=s.rounds[1][i>>1];
+    if(m.p[1]!==null) return m.w===null?null:m.p[1-m.w]; // a played match: its loser
+    if(s.consMode==='r1') return NOBODY;
+    return up.w===null?null:up.w===(i&1)?NOBODY:m.p[0]; // had a bye: drops in by losing the first real game, in round two
+  };
+  const pass=m=>m.w!==null?m.p[m.w]:m.p[0]===NOBODY&&m.p[1]===NOBODY?NOBODY:null; // what a match sends on
+  s.lower=[];
+  for(let k=n/2,r=0;k>=1;k/=2,r++) s.lower.push(Array.from({length:k},(_,i)=>{
+    const p=r?[pass(s.lower[r-1][2*i]),pass(s.lower[r-1][2*i+1])]:[drop(2*i),drop(2*i+1)], o=old?.[r]?.[i], m={p,w:null,t:null};
+    if(ready(m)){if(o&&o.p[0]===p[0]&&o.p[1]===p[1]){m.w=o.w; m.t=o.t}}
+    else if(p[0]&&p[1]===NOBODY) m.w=0; // nobody to play: straight through
+    else if(p[1]&&p[0]===NOBODY) m.w=1;
+    return m;
+  }));
+}
+function assign(s){ // bring the consolation bracket up to date, then give every free table the earliest ready match
+  sync(s);
+  const all=matches(s).map(x=>x.m), busy=new Set(all.map(m=>m.t).filter(Boolean));
+  for(const m of all) if(m.w===null&&m.t===null&&ready(m)){
     let t=1; while(busy.has(t)) t++;
     if(t>s.tables) break;
     m.t=t; busy.add(t);
@@ -308,7 +357,7 @@ function build(names,tables,shuffle){
   const order=seedOrder(size), rounds=[];
   for(let n=size/2;n>=1;n/=2) rounds.push(Array.from({length:n},()=>({p:[null,null],w:null,t:null})));
   rounds[0].forEach((m,i)=>{m.p=[names[order[2*i]-1]??null,names[order[2*i+1]-1]??null]});
-  const s={tables,rounds,history:[]};
+  const s={tables,rounds,lower:null,history:[]};
   rounds[0].forEach((m,i)=>{if(m.p[1]===null) win(s,0,i,0)});
   assign(s);
   return s;
@@ -325,26 +374,40 @@ function shortNames(names){ // "First L."; when two players would look the same,
 const clampTables=(v,d=4)=>Math.max(1,Math.min(12,Math.floor(+v)||d));
 function setTables(s,n){ // a table taken away sends its pair back to the front of Up next; an added table gets the next pair
   s.tables=n;
-  for(const m of s.rounds.flat()) if(m.t>n) m.t=null;
+  for(const m of every(s)) if(m.t>n) m.t=null;
   assign(s);
 }
 function swap(s,a,b){ // every a becomes b and every b becomes a. Two players may trade places only before any result exists: then a name past round one is a bye carried forward, so the bracket stays true
-  for(const m of s.rounds.flat()) m.p=m.p.map(p=>p===a?b:p===b?a:p);
+  for(const m of every(s)) m.p=m.p.map(p=>p===a?b:p===b?a:p);
+}
+const snap=s=>JSON.stringify({rounds:s.rounds,lower:s.lower}); // what Undo goes back to
+const unsnap=h=>{const o=JSON.parse(h); return Array.isArray(o)?{rounds:o,lower:null}:o}; // a bare list was saved before the consolation bracket existed
+function undo(s){
+  Object.assign(s,unsnap(s.history.pop()));
+  setTables(s,s.tables); // the table count may have changed since that result
 }
 function rename(s,a,b){ // b must be a new name. Also rewrites the undo history, so an undo does not bring the old name back
   swap(s,a,b);
-  s.history=s.history.map(h=>{const o={rounds:JSON.parse(h)}; swap(o,a,b); return JSON.stringify(o.rounds)});
+  s.history=s.history.map(h=>{const o=unsnap(h); swap(o,a,b); return JSON.stringify(o)});
 }
+const consPlayed=s=>(s.lower??[]).flat().some(m=>m.w!==null&&ready(m)); // from then on, who drops into the consolation bracket cannot change
 function roundName(r,n=S.rounds.length){const left=n-r;return left===1?'Final':left===2?'Semifinals':left===3?'Quarterfinals':'Round '+(r+1)}
 function toText(s,P){ // the save file: plain text a person can read and fix by hand
   const out=['# Ping pong bracket save file','# Each match is written as:  Player vs Player = Winner',
     '# Nothing after the = means not played yet. "= table 2" means it is being played at table 2 right now.',
     '# You can edit this file and load it back with Import bracket. Lines that start with # are ignored.',
-    '# Table color is a number from 0 to 360 around the color wheel.','',
-    `Title: ${P.title}`,`Tables: ${s.tables}`,`Table color: ${P.hue}`,`Show message: ${P.showMsg?'yes':'no'}`,`Message: ${P.msg.replace(/\s*\n\s*/g,' ')}`];
+    '# Table color is a number from 0 to 360 around the color wheel.',
+    '# Consolation is off, first game (everyone who loses their first game drops in) or round 1 (only round 1 losers).','',
+    `Title: ${P.title}`,`Tables: ${s.tables}`,`Table color: ${P.hue}`,`Show message: ${P.showMsg?'yes':'no'}`,`Message: ${P.msg.replace(/\s*\n\s*/g,' ')}`,
+    `Consolation: ${!s.cons?'off':s.consMode==='r1'?'round 1':'first game'}`];
+  const line=m=>`${shown(m.p[0])} vs ${shown(m.p[1])}`+(m.p.includes(NOBODY)?'':` =${m.w!==null?' '+m.p[m.w]:m.t?' table '+m.t:''}`);
   s.rounds.forEach((ms,r)=>{
     out.push('',roundName(r,s.rounds.length));
-    for(const m of ms) out.push(r===0&&m.p[1]===null?`${m.p[0]} vs (bye)`:`${m.p[0]??'?'} vs ${m.p[1]??'?'} =${m.w!==null?' '+m.p[m.w]:m.t?' table '+m.t:''}`);
+    for(const m of ms) out.push(r===0&&m.p[1]===null?`${m.p[0]} vs (bye)`:line(m));
+  });
+  if(s.cons) (s.lower??[]).forEach((ms,r)=>{ // its players follow from the main results, so only its own results matter when it is read back
+    out.push('','Consolation '+roundName(r,s.lower.length).toLowerCase());
+    for(const m of ms) out.push(line(m));
   });
   return out.join('\n')+'\n';
 }
@@ -352,19 +415,27 @@ function fromText(text){ // reads a save file back; throws Error('Line 12: …')
   const set={}, file=[];
   text.split(/\r?\n/).forEach((raw,k)=>{
     const line=raw.trim(), ln=k+1; if(!line||line[0]==='#') return;
-    const kv=!file.length&&line.match(/^(title|tables|table color|show message|message)\s*:(.*)$/i);
+    const kv=!file.length&&line.match(/^(title|tables|table color|show message|message|consolation)\s*:(.*)$/i);
     if(kv) return set[kv[1].toLowerCase()]=kv[2].trim();
-    if(!/\svs\s/i.test(line)) return file.push({ln,ms:[]}); // any other line is a round heading
+    if(!/\svs\s/i.test(line)) return file.push({ln,ms:[],low:/^consolation/i.test(line)}); // any other line is a round heading
     const eq=line.lastIndexOf('='), p=(eq<0?line:line.slice(0,eq)).split(/\s+vs\s+/i).map(x=>x.trim());
     if(p.length!==2||!p[0]||!p[1]) throw Error(`Line ${ln}: write a match as "Player vs Player = Winner".`);
-    if(!file.length) file.push({ln,ms:[]});
+    if(!file.length) file.push({ln,ms:[],low:false});
     file.at(-1).ms.push({ln,p:p.map(x=>x==='?'||/^\(bye\)$/i.test(x)?null:x),res:eq<0?'':line.slice(eq+1).trim()});
   });
-  const n=file[0]?.ms.length||0, rounds=[], seen=new Set(), at=[];
+  const main=file.filter(f=>!f.low), n=main[0]?.ms.length||0, rounds=[], seen=new Set(), at=[], c=(set.consolation??'').toLowerCase();
   if(!n||n&(n-1)) throw Error(`The first round needs 1, 2, 4, 8, 16 or 32 matches, and this file has ${n}.`);
   for(let k=n;k>=1;k/=2) rounds.push(Array.from({length:k},()=>({p:[null,null],w:null,t:null})));
-  const s={tables:clampTables(set.tables),rounds,history:[]};
-  file.forEach((f,r)=>{
+  const s={tables:clampTables(set.tables),rounds,lower:null,history:[],cons:!/^(off|no)?$/.test(c),consMode:/round|r1/.test(c)?'r1':'first'};
+  const result=(x,r,i,low)=>{ // the part after the = sign
+    const get=()=>(low?s.lower:rounds)[r][i], m=get(), t=x.res.match(/^table\s*(\d+)$/i);
+    if(t) return at.push([get,+t[1]]);
+    if(!x.res) return;
+    const side=m.p.indexOf(x.res);
+    if(side<0||!ready(m)) throw Error(`Line ${x.ln}: the winner has to be ${shown(m.p[0])} or ${shown(m.p[1])}.`);
+    win(s,r,i,side,low); if(low) sync(s);
+  };
+  main.forEach((f,r)=>{
     const room=rounds[r]?.length??0; // earlier rounds are done by the time a round is read, so its players are known
     if(f.ms.length>room) throw Error(`Line ${(f.ms[room]??f).ln}: there are more matches here than the first round leads to.`);
     f.ms.forEach((x,i)=>{
@@ -374,17 +445,22 @@ function fromText(text){ // reads a save file back; throws Error('Line 12: …')
         for(const q of x.p) if(q!==null){if(seen.has(q)) throw Error(`Line ${x.ln}: ${q} is in the first round twice.`); seen.add(q)}
         m.p=x.p;
         if(x.p[1]===null) return win(s,0,i,0);
-      }else if(x.p[0]!==m.p[0]||x.p[1]!==m.p[1]) throw Error(`Line ${x.ln}: the results above make this match ${m.p[0]??'?'} vs ${m.p[1]??'?'}.`);
-      const t=x.res.match(/^table\s*(\d+)$/i);
-      if(t) return at.push([m,+t[1]]);
-      if(!x.res) return;
-      const side=m.p.indexOf(x.res);
-      if(side<0||m.p.includes(null)) throw Error(`Line ${x.ln}: the winner has to be ${m.p[0]??'?'} or ${m.p[1]??'?'}.`);
-      win(s,r,i,side);
+      }else if(x.p[0]!==m.p[0]||x.p[1]!==m.p[1]) throw Error(`Line ${x.ln}: the results above make this match ${shown(m.p[0])} vs ${shown(m.p[1])}.`);
+      result(x,r,i,false);
     });
   });
   if(seen.size<2) throw Error('The first round needs at least two players.');
-  for(const [m,t] of at) if(m.w===null&&!m.p.includes(null)&&t>=1&&t<=s.tables&&!rounds.flat().some(o=>o.t===t)) m.t=t; // keep games where they are being played
+  sync(s);
+  if(s.lower) file.filter(f=>f.low).forEach((f,r)=>{
+    const room=s.lower[r]?.length??0;
+    if(f.ms.length>room) throw Error(`Line ${(f.ms[room]??f).ln}: there are more consolation matches here than the main bracket leads to.`);
+    f.ms.forEach((x,i)=>{
+      const m=s.lower[r][i];
+      if(x.p[0]!==(m.p[0]||null)||x.p[1]!==(m.p[1]||null)) throw Error(`Line ${x.ln}: the results above make this match ${shown(m.p[0])} vs ${shown(m.p[1])}.`);
+      result(x,r,i,true);
+    });
+  });
+  for(const [get,t] of at){const m=get(); if(m.w===null&&ready(m)&&t>=1&&t<=s.tables&&!every(s).some(o=>o.t===t)) m.t=t} // keep games where they are being played
   assign(s);
   const P={};
   if(set.title) P.title=set.title.slice(0,60);
@@ -393,35 +469,52 @@ function fromText(text){ // reads a save file back; throws Error('Line 12: …')
   if(set['table color']&&isFinite(set['table color'])) P.hue=Math.max(0,Math.min(360,Math.round(+set['table color'])));
   return {S:Object.assign(s,{names:[...seen].join('\n')}),P};
 }
-function selfTest(){ // plays random tournaments to the end; run selfTest() in the console
-  const ok=(c,...a)=>{if(!c) throw Error(a.join(' '))};
+function selfTest(){ // plays random tournaments to the end, with and without a consolation bracket; run selfTest() in the console
+  const ok=(c,...a)=>{if(!c) throw Error(a.join(' '))}, T={title:'T',hue:1,msg:''};
   for(let n=2;n<=40;n++) for(let t=1;t<=5;t++){
     const s=build(Array.from({length:n},(_,i)=>'P'+i),t,true); let played=0;
+    Object.assign(s,[{cons:false},{cons:true,consMode:'first'},{cons:true,consMode:'r1'}][(n+t)%3]); assign(s);
     ok(s.rounds[0].every(m=>m.p[0]!==null),'double bye',n);
     for(;;){
-      const live=s.rounds.flat().filter(m=>m.t);
-      ok(new Set(live.map(m=>m.t)).size===live.length&&live.every(m=>m.t<=t&&m.p[0]!==null&&m.p[1]!==null),'bad tables',n,t);
-      ok(new Set(live.flatMap(m=>m.p)).size===live.length*2,'player at two tables',n,t);
-      const ready=s.rounds.flat().filter(m=>m.w===null&&m.p[0]!==null&&m.p[1]!==null).length;
-      ok(live.length===Math.min(t,ready),'idle table',n,t);
-      ok(JSON.stringify(fromText(toText(s,{title:'T',hue:1,msg:''})).S.rounds)===JSON.stringify(s.rounds),'save file',n,t);
-      const r=s.rounds.findIndex(ms=>ms.some(m=>m.t)); if(r<0) break;
-      win(s,r,s.rounds[r].findIndex(m=>m.t),Math.random()<.5?0:1); assign(s); played++;
+      const live=matches(s).filter(x=>x.m.t), ms=live.map(x=>x.m);
+      ok(new Set(ms.map(m=>m.t)).size===ms.length&&ms.every(m=>m.t<=t&&ready(m)),'bad tables',n,t);
+      ok(new Set(ms.flatMap(m=>m.p)).size===ms.length*2,'player at two tables',n,t);
+      ok(ms.length===Math.min(t,matches(s).filter(x=>x.m.w===null&&ready(x.m)).length),'idle table',n,t);
+      ok(snap(fromText(toText(s,T)).S)===snap(s),'save file',n,t);
+      if(!live.length) break;
+      const x=live[Math.floor(Math.random()*live.length)], side=Math.random()<.5?0:1, before=snap(s);
+      s.history.push(before); win(s,x.r,x.i,side,x.low); assign(s); undo(s); ok(snap(s)===before,'undo',n,t);
+      win(s,x.r,x.i,side,x.low); assign(s); played++;
     }
-    ok(played===n-1&&s.rounds.at(-1)[0].w!==null,'unfinished',n,t);
+    ok(s.rounds.at(-1)[0].w!==null&&every(s).filter(m=>m.w!==null&&ready(m)).length===played,'unfinished',n,t);
+    if(!s.cons) ok(played===n-1&&!s.lower,'consolation off',n,t);
+    else if(s.lower){ // the right people dropped in, and nobody is still waiting for an opponent
+      const first=new Map(); s.rounds.flat().forEach(m=>{if(ready(m)) m.p.forEach((p,k)=>{if(!first.has(p)) first.set(p,m.w!==k)})}); // did each player lose their first real game?
+      const want=s.consMode==='r1'?s.rounds[0].filter(ready).map(m=>m.p[1-m.w]):[...first].filter(e=>e[1]).map(e=>e[0]);
+      ok(s.lower[0].flatMap(m=>m.p).filter(Boolean).sort().join()===want.sort().join(),'wrong players in consolation',n,t);
+      ok(s.lower.flat().every(m=>m.p[0]!==null&&m.p[1]!==null),'consolation unfinished',n,t);
+    }
   }
   const sn=shortNames(['Sam Smith','Sam Stone','Ana Lee','Kai','Kai']);
   ok(sn['Ana Lee']==='Ana L.'&&sn.Kai==='Kai'&&sn['Sam Smith']==='Sam Sm.'&&sn['Sam Stone']==='Sam St.','short names');
   const w=build(['A','B','C','D','E'],2,false); swap(w,'A','E'); // A had a bye and E a match
-  ok(w.rounds[1][0].p[0]==='E'&&w.rounds[0][1].p[1]==='A'&&JSON.stringify(fromText(toText(w,{title:'T',hue:1,msg:''})).S.rounds)===JSON.stringify(w.rounds),'swap');
+  ok(w.rounds[1][0].p[0]==='E'&&w.rounds[0][1].p[1]==='A'&&JSON.stringify(fromText(toText(w,T)).S.rounds)===JSON.stringify(w.rounds),'swap');
   const g=build('ABCDEFGH'.split(''),4,false), at=()=>g.rounds.flat().map(m=>m.t).filter(Boolean).sort().join();
   setTables(g,2); ok(at()==='1,2','fewer tables',at()); setTables(g,3); ok(at()==='1,2,3','more tables',at());
-  g.history.push(JSON.stringify(g.rounds)); win(g,0,0,0); rename(g,'A','Al');
-  ok(g.rounds[1][0].p[0]==='Al'&&JSON.parse(g.history[0])[0][0].p[0]==='Al'&&!JSON.stringify(g).includes('"A"'),'rename');
+  g.history.push(snap(g)); win(g,0,0,0); rename(g,'A','Al');
+  ok(g.rounds[1][0].p[0]==='Al'&&unsnap(g.history[0]).rounds[0][0].p[0]==='Al'&&!JSON.stringify(g).includes('"A"')&&unsnap('[[]]').lower===null,'rename');
+  const pace=build('ABCDEFGH'.split(''),1,false), seq=[]; Object.assign(pace,{cons:true,consMode:'r1'}); assign(pace); // one table shows the order plainly
+  for(let x;x=matches(pace).find(x=>x.m.t);){seq.push((x.low?'c':'m')+x.r); win(pace,x.r,x.i,0,x.low); assign(pace)}
+  ok(seq.join()==='m0,m0,m0,m0,m1,m1,c0,c0,m2,c1','table order',seq);
+  const late=side=>{const s=build(['A','B','C'],1,false); Object.assign(s,{cons:true,consMode:'first'}); assign(s); win(s,0,1,0); assign(s); win(s,1,0,side); assign(s); return s.lower[0][0]}; // A has a bye, then plays the final
+  ok(late(1).t===1&&late(1).p.join()==='A,C'&&late(0).w===1&&late(0).p[0]===NOBODY,'bye player drops in');
   const bad=(txt,re)=>{try{fromText(txt)}catch(e){return ok(re.test(e.message),'wrong error:',e.message)} ok(0,'bad save file was accepted:',txt)};
   bad('Round 1\nA vs B = C',/^Line 2/); bad('A vs B\nC vs D\nE vs F',/has 3/); bad('A vs B = A\nC vs D = C\nFinal\nA vs D =',/^Line 4/); bad('A vs B\nA vs C',/twice/);
+  bad('Consolation: round 1\nA vs B = A\nC vs D = C\nConsolation final\nB vs D = A',/^Line 5/); bad('Consolation: round 1\nA vs B = A\nC vs D = C\nConsolation final\nA vs D =',/^Line 5/);
   const f=fromText('Title: Cup\nTables: 2\nTable color: 300\nSmith, Jo vs B = Smith, Jo\nC vs D = table 2\n');
-  ok(f.P.title==='Cup'&&f.P.hue===300&&f.S.rounds[1][0].p[0]==='Smith, Jo'&&f.S.rounds[0][1].t===2&&f.S.names==='Smith, Jo\nB\nC\nD','hand-written save file');
+  ok(f.P.title==='Cup'&&f.P.hue===300&&f.S.rounds[1][0].p[0]==='Smith, Jo'&&f.S.rounds[0][1].t===2&&f.S.names==='Smith, Jo\nB\nC\nD'&&!f.S.cons,'hand-written save file');
+  const c=fromText('Consolation: round 1\nA vs B = A\nC vs D = C\nFinal\nA vs C =\nConsolation final\nB vs D = D\n').S;
+  ok(c.cons&&c.consMode==='r1'&&c.lower[0][0].w===1&&consPlayed(c),'hand-written consolation');
   return 'ok';
 }
 </script>
@@ -432,6 +525,7 @@ const KEY='pingpong-bracket-v1', PKEY='pingpong-prefs-v1'; // results and prefer
 const PREFS={title:'Ping Pong Tournament',hue:165,showMsg:false,msg:'Finished your game? Tell your teacher who won!'};
 const CK='<b class="ck" title="Advanced">✓</b>';
 let S, P, SHORT={}, armed=0, swappable=false, held=null; // swappable: no result yet, so names can be dragged; held: the name being dragged
+let view=0; // which bracket the right-hand panel shows: 0 main, 1 consolation
 
 const parse=()=>$('names').value.split('\n').map(s=>s.trim()).filter(Boolean);
 // shortcut: browser storage only, so the bracket lives on this one device and browser; move to a shared store if several people need to score.
@@ -458,61 +552,85 @@ function render(){
   const on=!!S.rounds;
   $('setup').hidden=on; $('play').hidden=$('prog').hidden=$('undo').hidden=$('reset').hidden=$('export').hidden=!on;
   if(!on) return count();
-  const all=S.rounds.flatMap((ms,r)=>ms.map((m,i)=>({m,r,i})));
-  const ready=m=>m.p[0]!==null&&m.p[1]!==null;
+  const all=matches(S), low=S.cons&&S.lower?S.lower:null; // low: the consolation bracket, while it is on
+  if(!low) view=0;
   const players=S.rounds[0].flatMap(m=>m.p).filter(p=>p!==null);
   SHORT=shortNames(players);
 
-  const played=all.filter(x=>x.m.w!==null&&x.m.p[1]!==null).length, total=players.length-1;
+  const games=all.filter(x=>x.m.w===null?!x.m.p.includes(NOBODY):ready(x.m)); // real games, played or still to come; byes are left out
+  const played=games.filter(x=>x.m.w!==null).length, total=games.length;
   swappable=!played;
   $('progtext').textContent=swappable&&total>1?'Drag a name onto another to swap them':`${played} of ${total} matches played`;
   $('progbar').style.width=100*played/total+'%';
   $('bar').ariaValueMax=total; $('bar').ariaValueNow=played;
   $('undo').disabled=!S.history.length;
 
-  const final=S.rounds.at(-1)[0], over=final.w!==null;
+  const final=S.rounds.at(-1)[0], lf=low?.at(-1)[0];
+  const over=final.w!==null&&!all.some(x=>x.m.w===null&&ready(x.m)); // with a consolation bracket, the tables stay up until it is done too
   $('live').hidden=over; $('champ').hidden=!over;
-  if(over) $('champ').innerHTML=`<img src="assets/trophy.webp" alt=""><p class="cap">Champion</p><p class="who">${nm(final.p[final.w])}</p><p class="ru">Runner-up: ${esc(final.p[1-final.w])}</p>`;
+  if(over) $('champ').innerHTML=`<img src="assets/trophy.webp" alt=""><p class="cap">Champion</p><p class="who">${nm(final.p[final.w])}</p><p class="ru">Runner-up: ${esc(final.p[1-final.w])}</p>`+
+    (lf&&lf.w!==null&&ready(lf)?`<p class="ru">Consolation winner: ${esc(lf.p[lf.w])}</p>`:'');
 
   const live=all.filter(x=>x.m.t);
   const nums=Array.from({length:S.tables},(_,k)=>k+1); // every table is always drawn, so nothing on the left moves or resizes
   $('courts').style.setProperty('--cols',Math.ceil(Math.sqrt(nums.length)));
   $('courts').innerHTML=nums.map(t=>{
     const x=live.find(x=>x.m.t===t);
-    return `<div class="tbl"><div class="tbl-head"><b>Table ${t}</b><span>${x?roundName(x.r):''}</span></div>`+
-      (x?`<div class="court">${[0,1].map(s=>`<button type="button" data-r="${x.r}" data-i="${x.i}" data-s="${s}" aria-label="${esc(x.m.p[s])} wins at table ${t}">${nm(x.m.p[s])}</button>`).join('')}</div>`
+    return `<div class="tbl${x?.low?' low':''}"><div class="tbl-head"><b>Table ${t}</b><span>${!x?'':!x.low?roundName(x.r):x.r===low.length-1?'Consolation final':'Consolation'}</span></div>`+
+      (x?`<div class="court">${[0,1].map(s=>`<button type="button" data-r="${x.r}" data-i="${x.i}" data-s="${s}"${x.low?' data-low="1"':''} aria-label="${esc(x.m.p[s])} wins at table ${t}">${nm(x.m.p[s])}</button>`).join('')}</div>`
         :`<div class="court open"><span>Open</span></div>`)+`</div>`;
   }).join('');
 
   const waiting=all.filter(x=>x.m.w===null&&x.m.t===null&&ready(x.m)); // same order the tables are filled in
   $('queue').innerHTML=[0,1,2,3].map(k=>{ // always four rows
     const x=waiting[k]; if(!x) return '<li class="empty" aria-hidden="true"></li>';
-    return `<li class="${k?'':'next'}"><span class="n">${k+1}</span>${nm(x.m.p[0],'a')}<span class="vs">vs</span>${nm(x.m.p[1])}<span class="tag">${k?'':'Next'}</span></li>`;
+    return `<li class="${k?'':'next'}"><span class="n">${k+1}</span>${nm(x.m.p[0],'a')}<span class="vs">vs${x.low?'<small>Consolation</small>':''}</span>${nm(x.m.p[1])}<span class="tag">${k?'':'Next'}</span></li>`;
   }).join('');
   $('msgbar').hidden=!(P.showMsg&&P.msg.trim()); $('msgbar').textContent=P.msg;
 
-  $('bracket').style.setProperty('--n',S.rounds[0].length);
-  $('bracket').innerHTML=S.rounds.map((ms,r)=>`<div class="round"><h3>${roundName(r)}</h3><div class="col">${ms.map((m,i)=>{
-    const last=r===S.rounds.length-1, bye=r===0&&m.p[1]===null;
-    const fed=r>0&&(S.rounds[r-1][2*i].w!==null||S.rounds[r-1][2*i+1].w!==null);
+  $('tree-h').hidden=!!low; $('tabs').hidden=!low;
+  [...$('tabs').children].forEach((b,k)=>b.setAttribute('aria-pressed',k===view));
+  const rounds=view?low:S.rounds;
+  $('bracket').style.setProperty('--n',rounds[0].length);
+  $('bracket').innerHTML=rounds.map((ms,r)=>`<div class="round"><h3>${roundName(r,rounds.length)}</h3><div class="col">${ms.map((m,i)=>{
+    const last=r===rounds.length-1;
+    const fed=r>0&&(rounds[r-1][2*i].w!==null||rounds[r-1][2*i+1].w!==null);
     const rows=[0,1].map(s=>{
-      if(m.p[s]===null) return bye?'<div class="row bye">Auto-advance</div>':'<div class="row tbd">—</div>';
+      const v=m.p[s];
+      if(!v) return (view?v===NOBODY&&m.p[1-s]!==NOBODY:r===0)?'<div class="row bye">Auto-advance</div>':'<div class="row tbd">—</div>'; // the other player goes straight through
       const c=m.w===null?'':m.w===s?'won':'lost';
-      return `<div class="row ${c}">${nm(m.p[s])}${c==='won'?CK:''}</div>`;
+      return `<div class="row ${c}">${nm(v)}${c==='won'?CK:''}</div>`;
     }).join('');
-    const cls=(m.p[0]===null&&m.p[1]===null?' future':'')+(m.t?' live':last?' gold':'');
-    return `<div class="slot${m.w!==null?' done':''}${fed?' fed':''}">${last?'<img class="trophy" src="assets/trophy.webp" alt="">':''}<div class="match${cls}">${rows}${m.t?`<span class="lbl">Table ${m.t}</span>`:''}</div></div>`;
+    const cls=(!m.p[0]&&!m.p[1]?' future':'')+(m.t?' live':last?' gold':'');
+    return `<div class="slot${m.w!==null?' done':''}${fed?' fed':''}">${last&&!view?'<img class="trophy" src="assets/trophy.webp" alt="">':''}<div class="match${cls}">${rows}${m.t?`<span class="lbl">Table ${m.t}</span>`:''}</div></div>`;
   }).join('')}</div></div>`).join('');
   fitAll();
 }
 
-let tapped=0;
+// With a consolation bracket the panel dissolves between the two about every 15 seconds; the tabs jump by hand.
+function show(v){
+  if(v===view) return;
+  const go=()=>{view=v; render()};
+  if(document.startViewTransition&&!matchMedia('(prefers-reduced-motion:reduce)').matches) document.startViewTransition(go).ready.catch(()=>{}); // a skipped dissolve is fine
+  else go();
+}
+let spin;
+function rotate(){ // holds still while the mouse is on the bracket, a name is being dragged, Settings is open, or the consolation bracket is still empty
+  clearInterval(spin);
+  spin=setInterval(()=>{if(S.rounds&&S.cons&&S.lower?.flat().some(m=>m.p[0]||m.p[1])&&!$('tree').matches(':hover')&&!$('drawer').open&&!held) show(1-view)},15000);
+}
+$('tabs').addEventListener('click',e=>{
+  const k=[...$('tabs').children].indexOf(e.target.closest('.tab'));
+  if(k>=0){show(k); rotate()} // rotate(): a full 15 seconds on the bracket just picked
+});
+
+let tapped=-1e3; // so a tap right after the page loads is not taken for a double-tap
 $('courts').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return;
   const quick=e.timeStamp-tapped<600; tapped=e.timeStamp;
   if(quick) return; // the second tap of a double-tap would pick a winner for the pair that was just seated
-  S.history.push(JSON.stringify(S.rounds));
-  win(S,+b.dataset.r,+b.dataset.i,+b.dataset.s); assign(S); save(); render();
+  S.history.push(snap(S));
+  win(S,+b.dataset.r,+b.dataset.i,+b.dataset.s,!!b.dataset.low); assign(S); save(); render();
 });
 // Before the first result, dragging one name onto another (on a table, in Up next or in the bracket) trades their places.
 // shortcut: the browser's own drag and drop, so a touch screen needs a long press and the keyboard cannot do it; build pointer dragging if it must work by tap.
@@ -539,7 +657,7 @@ $('bracket').addEventListener('dblclick',e=>{ // fix a name at any point. Not of
   save(); render();
 });
 $('undo').addEventListener('click',()=>{
-  if(S.history.length){S.rounds=JSON.parse(S.history.pop()); setTables(S,S.tables); save(); render()} // setTables: the table count may have changed since that result
+  if(S.history.length){undo(S); save(); render()}
 });
 $('fs').addEventListener('click',()=>{ // the viewer may refuse full screen; then nothing happens
   try{(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen())?.catch(()=>{})}catch{}
@@ -549,6 +667,10 @@ addEventListener('resize',()=>requestAnimationFrame(fitAll)); // also fires on e
 const disarm=()=>{clearTimeout(armed); armed=0; $('reset').textContent='New tournament'};
 $('settings').addEventListener('click',()=>{ // fields are refilled on every open, so closing any other way discards edits
   $('f-title').value=P.title; $('f-show').checked=P.showMsg; $('f-msg').value=P.msg; $('f-hue').value=P.hue; $('f-tables').value=S.tables;
+  const fixed=consPlayed(S);
+  $('f-cons').checked=!!S.cons; $('f-drop').value=S.consMode; $('f-drop').disabled=fixed;
+  $('drop-note').textContent=fixed?'Who drops in is fixed once a consolation game has been played; undo that result to change it. You can still turn the bracket off.'
+    :'A second bracket for players who are knocked out early. You can turn it on or off at any time.';
   $('io-msg').hidden=true; disarm(); $('drawer').showModal();
 });
 for(const id of ['close','cancel']) $(id).addEventListener('click',()=>$('drawer').close());
@@ -557,6 +679,8 @@ $('prefs').addEventListener('submit',e=>{
   P={title:$('f-title').value.trim()||PREFS.title,hue:+$('f-hue').value,showMsg:$('f-show').checked,msg:$('f-msg').value};
   const n=clampTables($('f-tables').value,S.tables);
   if(n!==S.tables){S.rounds?setTables(S,n):S.tables=n; $('tables-n').value=n}
+  S.cons=$('f-cons').checked; if(!$('f-drop').disabled) S.consMode=$('f-drop').value;
+  if(S.rounds) assign(S); // fills the consolation bracket from the results so far, or gives its tables back
   save(); $('drawer').close(); render();
 });
 $('f-hue').addEventListener('input',e=>setHue(e.target.value)); // the tables behind the drawer change as you drag
@@ -578,7 +702,7 @@ $('file').addEventListener('change',async e=>{
   save(); $('drawer').close(); render();
 });
 $('reset').addEventListener('click',()=>{ // confirm() is blocked in the viewer, so ask for a second click
-  if(armed){disarm(); S.rounds=null; S.history=[]; save(); $('drawer').close(); render()}
+  if(armed){disarm(); S.rounds=S.lower=null; S.history=[]; save(); $('drawer').close(); render()}
   else{$('reset').textContent='Click again to clear all results'; armed=setTimeout(disarm,4000)}
 });
 
@@ -591,7 +715,7 @@ $('setup').addEventListener('submit',e=>{
   e.preventDefault();
   const seen=Object.create(null), n=parse().map(x=>seen[x]?`${x} (${++seen[x]})`:(seen[x]=1,x)); // a repeated name becomes "Name (2)"
   if(n.length<2) return $('names').focus();
-  Object.assign(S,build(n,S.tables,S.shuffle)); save(); render();
+  Object.assign(S,build(n,S.tables,S.shuffle)); assign(S); save(); render();
 });
 $('sample').addEventListener('click',()=>{
   $('names').value='Ava,Ben,Cora,Dev,Eli,Finn,Gia,Hugo,Iris,Jude,Kai,Lena,Milo,Nora,Omar,Pia,Quinn,Rosa,Sam,Tess,Uma,Vik,Wren,Xavi,Yara,Zane'.split(',').join('\n');
@@ -599,10 +723,10 @@ $('sample').addEventListener('click',()=>{
 });
 
 const get=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
-S=Object.assign({names:'',tables:4,shuffle:true,rounds:null,history:[]},get(KEY));
+S=Object.assign({names:'',tables:4,shuffle:true,rounds:null,history:[],cons:false,consMode:'first',lower:null},get(KEY));
 P=Object.assign({},PREFS,get(PKEY));
 $('names').value=S.names; $('tables-n').value=S.tables; $('shuffle').checked=S.shuffle;
-render();
+render(); rotate();
 </script>
 </body>
 </html>
