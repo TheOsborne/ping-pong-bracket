@@ -141,10 +141,10 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;padding:2.4rem 3.8re
 #names{min-height:24rem;height:38rem;resize:vertical}
 #tables-n,#f-tables{width:11rem}
 .line{display:flex;align-items:center;gap:1.6rem;flex-wrap:wrap}
-.sw{appearance:none;flex:none;position:relative;width:6.4rem;height:3.6rem;margin:0;border-radius:2rem;background:var(--muted);cursor:pointer}
-.sw::before{content:"";position:absolute;top:.4rem;left:.4rem;width:2.8rem;height:2.8rem;border-radius:50%;background:var(--card);transition:transform .15s}
-.sw:checked{background:var(--adv)}
-.sw:checked::before{transform:translateX(2.8rem)}
+.sw{appearance:none;flex:none;position:relative;width:6.4rem;height:3.6rem;margin:0;border-radius:2rem;background:var(--slot);box-shadow:inset 0 0 0 .25rem var(--muted);cursor:pointer} /* off: pale with a dark knob, so it cannot be mistaken for the green on state */
+.sw::before{content:"";position:absolute;top:.4rem;left:.4rem;width:2.8rem;height:2.8rem;border-radius:50%;background:var(--muted);transition:transform .15s}
+.sw:checked{background:var(--adv);box-shadow:none}
+.sw:checked::before{background:var(--card);transform:translateX(2.8rem)}
 
 /* settings drawer */
 dialog{margin:0 0 0 auto;width:min(73rem,100vw);max-width:100vw;height:100%;max-height:none;padding:3.4rem 4.8rem 3rem 4.4rem;border:0;background:var(--paper);color:var(--ink);overflow:auto}
