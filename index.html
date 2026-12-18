@@ -263,7 +263,10 @@ dialog::backdrop{background:rgb(18 63 50/26%)}
       <input class="field" id="f-tables" type="number" min="1" max="12">
     </div>
     <p class="muted">Removing a table sends its pair back to Up next. To fix a name, double-click it in the bracket.</p>
-    <label for="f-hue">Table color</label>
+    <div class="headrow">
+      <label for="f-hue">Table color</label>
+      <button class="plain" id="hue-reset" type="button">Reset to default</button>
+    </div>
     <input class="hue" id="f-hue" type="range" min="0" max="360">
     <hr>
     <div class="headrow">
@@ -293,8 +296,7 @@ dialog::backdrop{background:rgb(18 63 50/26%)}
     </ol>
     <div class="foot">
       <button class="plain" id="reset" type="button">New tournament</button>
-      <button class="plain" id="cancel" type="button">Cancel</button>
-      <button class="btn go">Save changes</button>
+      <button class="btn go">Done</button>
     </div>
   </form>
 </dialog>
@@ -665,7 +667,7 @@ $('fs').addEventListener('click',()=>{ // the viewer may refuse full screen; the
 addEventListener('resize',()=>requestAnimationFrame(fitAll)); // also fires on entering and leaving full screen
 
 const disarm=()=>{clearTimeout(armed); armed=0; $('reset').textContent='New tournament'};
-$('settings').addEventListener('click',()=>{ // fields are refilled on every open, so closing any other way discards edits
+$('settings').addEventListener('click',()=>{
   $('f-title').value=P.title; $('f-show').checked=P.showMsg; $('f-msg').value=P.msg; $('f-hue').value=P.hue; $('f-tables').value=S.tables;
   const fixed=consPlayed(S);
   $('f-cons').checked=!!S.cons; $('f-drop').value=S.consMode; $('f-drop').disabled=fixed;
@@ -673,18 +675,19 @@ $('settings').addEventListener('click',()=>{ // fields are refilled on every ope
     :'A second bracket for players who are knocked out early. You can turn it on or off at any time.';
   $('io-msg').hidden=true; disarm(); $('drawer').showModal();
 });
-for(const id of ['close','cancel']) $(id).addEventListener('click',()=>$('drawer').close());
-$('prefs').addEventListener('submit',e=>{
-  e.preventDefault();
+$('close').addEventListener('click',()=>$('drawer').close());
+$('prefs').addEventListener('submit',e=>{e.preventDefault(); $('drawer').close()}); // Done, or Enter in a field
+function apply(){ // settings take effect as they are changed; there is nothing to save
   P={title:$('f-title').value.trim()||PREFS.title,hue:+$('f-hue').value,showMsg:$('f-show').checked,msg:$('f-msg').value};
   const n=clampTables($('f-tables').value,S.tables);
   if(n!==S.tables){S.rounds?setTables(S,n):S.tables=n; $('tables-n').value=n}
   S.cons=$('f-cons').checked; if(!$('f-drop').disabled) S.consMode=$('f-drop').value;
   if(S.rounds) assign(S); // fills the consolation bracket from the results so far, or gives its tables back
-  save(); $('drawer').close(); render();
-});
-$('f-hue').addEventListener('input',e=>setHue(e.target.value)); // the tables behind the drawer change as you drag
-$('drawer').addEventListener('close',()=>setHue(P.hue)); // closing without saving puts the saved color back
+  save(); render();
+}
+$('prefs').addEventListener('input',e=>{if(e.target.id!=='f-tables') apply()}); // the table count waits for 'change', so typing 12 does not pass through 1 table on the way
+$('prefs').addEventListener('change',apply);
+$('hue-reset').addEventListener('click',()=>{$('f-hue').value=PREFS.hue; apply()});
 $('export').addEventListener('click',()=>{
   const a=document.createElement('a');
   a.href='data:text/plain;charset=utf-8,'+encodeURIComponent(toText(S,P));
